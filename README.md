@@ -73,7 +73,7 @@ Hotel Booking Demand dataset: Antonio, N., de Almeida, A., & Nunes, L. (2019). *
 
 | Name | ID | Responsibilities |
 | --- | --- | --- |
-| _[Name]_ | _[ID]_ | |
-| _[Name]_ | _[ID]_ | |
-| _[Name]_ | _[ID]_ | |
-| _[Name]_ | _[ID]_ | |
+| _Nurul Labib Sayeedi_ | _0152410045_ | |
+| _Rubaya Tabassum_ | _0152410016_ | |
+| _Ariful Ekraj Hridoy_ | _0152410013_ | |
+| _Mehraj Mahmood_ | _0152410011_ | |
