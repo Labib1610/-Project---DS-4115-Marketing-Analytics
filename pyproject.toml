@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "erfp"
+version = "0.1.0"
+description = "Empty Rooms, Full Plan: cancellation, demand and pricing analytics for seasonal resorts (DS 4115)"
+requires-python = ">=3.10"
+# Dependencies are managed in requirements.txt.
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

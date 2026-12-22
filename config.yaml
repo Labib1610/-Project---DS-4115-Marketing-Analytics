@@ -1,0 +1,120 @@
+# =====================================================================
+# Empty Rooms, Full Plan — single source of truth for every setting.
+# Code must read values from here; never hard-code paths, dates or
+# thresholds in modules, notebooks or tests.
+# =====================================================================
+
+project:
+  name: empty-rooms-full-plan
+  seed: 42
+
+data:
+  # Primary source: TidyTuesday mirror of the Kaggle "Hotel booking demand"
+  # file (Antonio, de Almeida & Nunes, Data in Brief 22, 2019).
+  url: https://raw.githubusercontent.com/rfordatascience/tidytuesday/master/data/2020/2020-02-11/hotels.csv
+  kaggle_dataset: jessemostipak/hotel-booking-demand   # fallback, needs ~/.kaggle/kaggle.json
+  raw_file: data/raw/hotel_bookings.csv
+  manifest: data/raw/MANIFEST.json
+  expected_rows: 119390
+  expected_cols: 32
+  expected_sha256: 7c2ae42a7353905ea136e5c2287f17c92c5435826598bfbb8491c6f0c7b1fc06
+
+paths:
+  processed: data/processed          # parquet files (git-ignored)
+  tables: outputs/tables             # small CSV tables
+  figures: outputs/figures           # PNG figures, file names prefixed by stage (eda_, seg_, ...)
+  sheets: outputs/sheets             # CSVs prepared for Google Sheets
+  models: outputs/models             # fitted objects (later stages)
+  summary: outputs/summary.md        # auto-generated report, one section per stage
+
+columns:
+  target: is_canceled
+  # Never allowed as model features (they reveal the outcome).
+  leakage: [reservation_status, reservation_status_date, assigned_room_type]
+  # Only known close to arrival: excluded from the "core" feature set.
+  late: [booking_changes, days_in_waiting_list]
+
+cleaning:
+  adr_min: 0            # drop rows with adr < adr_min
+  adr_max: 1000         # drop rows with adr > adr_max
+  meal_map: {Undefined: SC}
+  none_label: none      # value used for NULL agent / company ("not applicable")
+  unknown_country: UNK  # value used for missing country
+
+engineered:
+  # pd.cut(lead_time, bins, labels) with right=True -> 0-7, 8-30, 31-90, 91-180, 180+
+  lead_bins: [-1, 7, 30, 90, 180, 100000]
+  lead_labels: ["0-7", "8-30", "31-90", "91-180", "180+"]
+  seasons:              # arrival month -> season (same mapping for both hotels)
+    peak: [6, 7, 8, 9]
+    shoulder: [4, 5, 10]
+    off: [11, 12, 1, 2, 3]
+
+features:
+  numeric:
+    - lead_time
+    - stays_in_weekend_nights
+    - stays_in_week_nights
+    - total_nights
+    - adults
+    - children
+    - babies
+    - total_guests
+    - weekend_share
+    - adr
+    - is_repeated_guest
+    - previous_cancellations
+    - previous_bookings_not_canceled
+    - prior_cancel_rate
+    - has_history
+    - required_car_parking_spaces
+    - total_of_special_requests
+    - is_family
+    - has_agent
+    - has_company
+    - month_sin
+    - month_cos
+    - booking_changes          # late
+    - days_in_waiting_list     # late
+  log1p: [lead_time, adr, days_in_waiting_list]   # log-transformed for linear models only
+  categorical:
+    - hotel
+    - meal
+    - market_segment
+    - distribution_channel
+    - reserved_room_type
+    - deposit_type
+    - customer_type
+    - season
+  high_cardinality:            # one-hot with a cap; rarer values -> "infrequent"
+    country: 16
+    agent: 21
+  # Model A ("core") = everything above minus these; Model B ("full") = everything.
+  core_exclude: [country, booking_changes, days_in_waiting_list]
+
+occupancy:
+  # Guests who arrived before 1 Jul 2015 are not in the data, so the first
+  # two weeks under-count occupancy; stays after 31 Aug 2017 are incomplete.
+  window_start: "2015-07-15"
+  window_end: "2017-08-31"
+  capacity_quantile: 0.99
+
+splits:                        # by arrival_date (used by the cancellation model)
+  train_end: "2016-12-31"
+  valid_end: "2017-03-31"
+  test_end: "2017-08-31"
+
+kpi:
+  check_year: 2016             # full calendar year used for the Sheets cross-check
+  currency: EUR (assumed; Portuguese hotels)
+  # ASSUMED commission rates by market segment (not in the data);
+  # varied in the optimisation sensitivity analysis.
+  commission:
+    Online TA: 0.18
+    Offline TA/TO: 0.20
+    Groups: 0.10
+    Direct: 0.00
+    Corporate: 0.05
+    Complementary: 0.00
+    Aviation: 0.05
+    Undefined: 0.00
