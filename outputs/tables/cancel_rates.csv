@@ -1,0 +1,145 @@
+dimension,level,hotel,bookings,cancellations,cancel_rate
+lead_bucket,0-7,All,19635,1885,0.09600203717850776
+lead_bucket,8-30,All,18945,5283,0.2788598574821853
+lead_bucket,31-90,All,29528,11140,0.3772690327824438
+lead_bucket,91-180,All,26420,11819,0.44735049205147615
+lead_bucket,180+,All,24680,14071,0.5701377633711507
+lead_bucket,0-7,City Hotel,10703,1304,0.12183499953284126
+lead_bucket,8-30,City Hotel,12541,3880,0.3093852164899131
+lead_bucket,31-90,City Hotel,20775,8299,0.3994705174488568
+lead_bucket,91-180,City Hotel,18206,8744,0.4802812259694606
+lead_bucket,180+,City Hotel,16937,10851,0.6406683592135561
+lead_bucket,0-7,Resort Hotel,8932,581,0.06504702194357367
+lead_bucket,8-30,Resort Hotel,6404,1403,0.21908182386008745
+lead_bucket,31-90,Resort Hotel,8753,2841,0.3245744316234434
+lead_bucket,91-180,Resort Hotel,8214,3075,0.3743608473338203
+lead_bucket,180+,Resort Hotel,7743,3220,0.4158594859873434
+deposit_type,No Deposit,All,104460,29669,0.28402259237985833
+deposit_type,Non Refund,All,14586,14493,0.9936240230357878
+deposit_type,Refundable,All,162,36,0.2222222222222222
+deposit_type,No Deposit,City Hotel,66275,20221,0.30510750660128255
+deposit_type,Non Refund,City Hotel,12867,12843,0.9981347633480998
+deposit_type,Refundable,City Hotel,20,14,0.7
+deposit_type,No Deposit,Resort Hotel,38185,9448,0.24742700013094146
+deposit_type,Non Refund,Resort Hotel,1719,1650,0.9598603839441536
+deposit_type,Refundable,Resort Hotel,142,22,0.15492957746478872
+market_segment,Aviation,All,235,52,0.22127659574468084
+market_segment,Complementary,All,728,89,0.12225274725274725
+market_segment,Corporate,All,5282,991,0.18761832639151838
+market_segment,Direct,All,12582,1934,0.15371165156572883
+market_segment,Groups,All,19790,12094,0.6111167256189995
+market_segment,Offline TA/TO,All,24181,8301,0.3432860510318018
+market_segment,Online TA,All,56408,20735,0.3675897035881435
+market_segment,Undefined,All,2,2,1.0
+market_segment,Aviation,City Hotel,235,52,0.22127659574468084
+market_segment,Complementary,City Hotel,527,56,0.1062618595825427
+market_segment,Corporate,City Hotel,2977,640,0.21498152502519316
+market_segment,Direct,City Hotel,6072,1056,0.17391304347826086
+market_segment,Groups,City Hotel,13959,9620,0.6891611146930295
+market_segment,Offline TA/TO,City Hotel,16711,7165,0.4287594997307163
+market_segment,Online TA,City Hotel,38679,14487,0.3745443263786551
+market_segment,Undefined,City Hotel,2,2,1.0
+market_segment,Complementary,Resort Hotel,201,33,0.16417910447761194
+market_segment,Corporate,Resort Hotel,2305,351,0.15227765726681128
+market_segment,Direct,Resort Hotel,6510,878,0.1348694316436252
+market_segment,Groups,Resort Hotel,5831,2474,0.42428399931401134
+market_segment,Offline TA/TO,Resort Hotel,7470,1136,0.15207496653279787
+market_segment,Online TA,Resort Hotel,17729,6248,0.3524169439900728
+distribution_channel,Corporate,All,6651,1467,0.22056833558863329
+distribution_channel,Direct,All,14610,2555,0.17488021902806297
+distribution_channel,GDS,All,193,37,0.19170984455958548
+distribution_channel,TA/TO,All,97749,40135,0.4105924357282427
+distribution_channel,Undefined,All,5,4,0.8
+distribution_channel,Corporate,City Hotel,3386,779,0.23006497341996457
+distribution_channel,Direct,City Hotel,6749,1230,0.1822492221069788
+distribution_channel,GDS,City Hotel,193,37,0.19170984455958548
+distribution_channel,TA/TO,City Hotel,68830,31028,0.45079180589859075
+distribution_channel,Undefined,City Hotel,4,4,1.0
+distribution_channel,Corporate,Resort Hotel,3265,688,0.2107197549770291
+distribution_channel,Direct,Resort Hotel,7861,1325,0.1685536191324259
+distribution_channel,TA/TO,Resort Hotel,28919,9107,0.31491407033438223
+distribution_channel,Undefined,Resort Hotel,1,0,0.0
+customer_type,Contract,All,4072,1262,0.3099214145383104
+customer_type,Group,All,574,58,0.10104529616724739
+customer_type,Transient,All,89475,36493,0.40785694328024585
+customer_type,Transient-Party,All,25087,6385,0.2545142902698609
+customer_type,Contract,City Hotel,2296,1105,0.48127177700348434
+customer_type,Group,City Hotel,291,29,0.09965635738831616
+customer_type,Transient,City Hotel,59271,27078,0.4568507364478413
+customer_type,Transient-Party,City Hotel,17304,4866,0.28120665742024964
+customer_type,Contract,Resort Hotel,1776,157,0.0884009009009009
+customer_type,Group,Resort Hotel,283,29,0.10247349823321555
+customer_type,Transient,Resort Hotel,30204,9415,0.31171368030724406
+customer_type,Transient-Party,Resort Hotel,7783,1519,0.1951689579853527
+season,False,All,37269,12134,0.32557889935335
+season,peak,All,47934,18623,0.3885133725539283
+season,shoulder,All,34005,13441,0.3952654021467431
+season,False,City Hotel,23563,9161,0.38878750583541993
+season,peak,City Hotel,32315,13537,0.41890762803651554
+season,shoulder,City Hotel,23284,10380,0.445799690774781
+season,False,Resort Hotel,13706,2973,0.2169123011819641
+season,peak,Resort Hotel,15619,5086,0.32562904155195593
+season,shoulder,Resort Hotel,10721,3061,0.285514410969126
+is_repeated_guest,0,All,115454,43648,0.378055329395257
+is_repeated_guest,1,All,3754,550,0.14651038891848694
+is_repeated_guest,0,City Hotel,77185,32639,0.42286713739716264
+is_repeated_guest,1,City Hotel,1977,439,0.22205361659079415
+is_repeated_guest,0,Resort Hotel,38269,11009,0.28767409652721526
+is_repeated_guest,1,Resort Hotel,1777,111,0.062464828362408555
+meal,BB,All,92234,34505,0.37410282542229545
+meal,FB,All,798,478,0.5989974937343359
+meal,HB,All,14458,4983,0.3446534790427445
+meal,SC,All,11718,4232,0.36115378050861924
+meal,BB,City Hotel,62232,26662,0.4284291039979432
+meal,FB,City Hotel,44,35,0.7954545454545454
+meal,HB,City Hotel,6412,2436,0.3799126637554585
+meal,SC,City Hotel,10474,3945,0.37664693526828336
+meal,BB,Resort Hotel,30002,7843,0.2614159056062929
+meal,FB,Resort Hotel,754,443,0.5875331564986738
+meal,HB,Resort Hotel,8046,2547,0.31655480984340045
+meal,SC,Resort Hotel,1244,287,0.23070739549839228
+country,AUT,All,1263,230,0.18210609659540775
+country,BEL,All,2342,474,0.20239111870196413
+country,BRA,All,2222,830,0.37353735373537356
+country,CHE,All,1726,428,0.24797219003476245
+country,CN,All,1279,254,0.19859265050820954
+country,DEU,All,7285,1218,0.16719286204529857
+country,ESP,All,8560,2177,0.2543224299065421
+country,FRA,All,10401,1933,0.18584751466205174
+country,GBR,All,12119,2452,0.20232692466375113
+country,IRL,All,3374,832,0.24659158269116777
+country,ITA,All,3761,1333,0.3544270140919968
+country,NLD,All,2103,387,0.1840228245363766
+country,PRT,All,48482,27505,0.5673239552823729
+country,SWE,All,1020,227,0.22254901960784312
+country,USA,All,2093,501,0.23936932632584806
+country,AUT,City Hotel,1053,196,0.18613485280151948
+country,BEL,City Hotel,1894,415,0.2191129883843717
+country,BRA,City Hotel,1792,729,0.4068080357142857
+country,CHE,City Hotel,1291,316,0.2447714949651433
+country,CN,City Hotel,569,158,0.27768014059753954
+country,DEU,City Hotel,6082,1072,0.17625780993094378
+country,ESP,City Hotel,4604,1326,0.28801042571676805
+country,FRA,City Hotel,8791,1722,0.19588215220111477
+country,GBR,City Hotel,5307,1561,0.2941398153382325
+country,IRL,City Hotel,1208,400,0.33112582781456956
+country,ITA,City Hotel,3302,1253,0.3794669897032102
+country,NLD,City Hotel,1589,331,0.20830711139081184
+country,PRT,City Hotel,30860,20067,0.6502592352559948
+country,SWE,City Hotel,716,154,0.21508379888268156
+country,USA,City Hotel,1614,429,0.26579925650557623
+country,AUT,Resort Hotel,210,34,0.1619047619047619
+country,BEL,Resort Hotel,448,59,0.13169642857142858
+country,BRA,Resort Hotel,430,101,0.23488372093023255
+country,CHE,Resort Hotel,435,112,0.2574712643678161
+country,CN,Resort Hotel,710,96,0.1352112676056338
+country,DEU,Resort Hotel,1203,146,0.12136325852036575
+country,ESP,Resort Hotel,3956,851,0.21511627906976744
+country,FRA,Resort Hotel,1610,211,0.13105590062111802
+country,GBR,Resort Hotel,6812,891,0.13079859072225483
+country,IRL,Resort Hotel,2166,432,0.1994459833795014
+country,ITA,Resort Hotel,459,80,0.17429193899782136
+country,NLD,Resort Hotel,514,56,0.10894941634241245
+country,PRT,Resort Hotel,17622,7438,0.4220860288276019
+country,SWE,Resort Hotel,304,73,0.24013157894736842
+country,USA,Resort Hotel,479,72,0.15031315240083507

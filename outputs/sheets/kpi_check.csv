@@ -1,0 +1,18 @@
+kpi,Resort Hotel,City Hotel
+Bookings,18564.0,38058.0
+Cancellations,4928.0,15395.0
+Cancellation rate,0.26546,0.404514
+Room-nights lost,22222.0,47145.0
+Revenue lost,2269646.64,4922053.13
+Revenue realized,4811093.43,6855611.85
+Room-nights realized,53966.0,65424.0
+ADR realized,89.150455,104.787415
+Avg lead time (days),92.14108,108.20679
+Direct share,0.158479,0.071155
+Repeat-guest rate,0.046488,0.023359
+Net revenue after commission,4130198.1835,5773582.4347
+Est. rooms (capacity),184.0,224.0
+Room-nights sold (stay dates),54025.0,65387.0
+Available room-nights,67344.0,81984.0
+Occupancy,0.802224,0.797558
+RevPAR,71.614215,83.548031

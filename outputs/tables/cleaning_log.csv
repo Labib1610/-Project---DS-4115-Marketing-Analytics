@@ -1,0 +1,10 @@
+step,rule,rows_before,rows_after,rows_dropped,values_changed,note
+0,flag_duplicates,119390,119390,0,31994,31994 exact duplicate rows flagged (kept)
+1,parse_dates,119390,119390,0,0,"arrival_date, booking_date, reservation_status_date created"
+2,fill_children,119390,119390,0,4,4 missing children → 0
+3,agent_company_none,119390,119390,0,128933,agent: 16340 None; company: 112593 None → 'none'
+4,country_unknown,119390,119390,0,488,488 missing country → 'UNK'
+5,meal_map,119390,119390,0,1169,1169 'Undefined' → 'SC'
+6,drop_zero_guests,119390,119210,180,0,180 rows with 0 guests dropped
+7,drop_adr_out_of_range,119210,119208,2,0,2 rows with ADR < 0 or > 1000 dropped
+8,dtypes,119208,119208,0,0,strings → category; flags/counts → int

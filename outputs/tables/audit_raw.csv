@@ -1,0 +1,33 @@
+column,dtype,n_missing,pct_missing,n_unique,min,max,example
+hotel,str,0,0.0,2,,,Resort Hotel
+is_canceled,int64,0,0.0,2,0.0,1.0,0
+lead_time,int64,0,0.0,479,0.0,737.0,342
+arrival_date_year,int64,0,0.0,3,2015.0,2017.0,2015
+arrival_date_month,str,0,0.0,12,,,July
+arrival_date_week_number,int64,0,0.0,53,1.0,53.0,27
+arrival_date_day_of_month,int64,0,0.0,31,1.0,31.0,1
+stays_in_weekend_nights,int64,0,0.0,17,0.0,19.0,0
+stays_in_week_nights,int64,0,0.0,35,0.0,50.0,0
+adults,int64,0,0.0,14,0.0,55.0,2
+children,float64,4,0.0034,6,0.0,10.0,0.0
+babies,int64,0,0.0,5,0.0,10.0,0
+meal,str,0,0.0,5,,,BB
+country,str,488,0.4087,178,,,PRT
+market_segment,str,0,0.0,8,,,Direct
+distribution_channel,str,0,0.0,5,,,Direct
+is_repeated_guest,int64,0,0.0,2,0.0,1.0,0
+previous_cancellations,int64,0,0.0,15,0.0,26.0,0
+previous_bookings_not_canceled,int64,0,0.0,73,0.0,72.0,0
+reserved_room_type,str,0,0.0,10,,,C
+assigned_room_type,str,0,0.0,12,,,C
+booking_changes,int64,0,0.0,21,0.0,21.0,3
+deposit_type,str,0,0.0,3,,,No Deposit
+agent,float64,16340,13.6862,334,1.0,535.0,304.0
+company,float64,112593,94.3069,353,6.0,543.0,110.0
+days_in_waiting_list,int64,0,0.0,128,0.0,391.0,0
+customer_type,str,0,0.0,4,,,Transient
+adr,float64,0,0.0,8879,-6.38,5400.0,0.0
+required_car_parking_spaces,int64,0,0.0,5,0.0,8.0,0
+total_of_special_requests,int64,0,0.0,6,0.0,5.0,0
+reservation_status,str,0,0.0,3,,,Check-Out
+reservation_status_date,str,0,0.0,926,,,2015-07-01
