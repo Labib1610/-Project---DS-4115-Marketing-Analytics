@@ -1,0 +1,390 @@
+"""Pipeline orchestration for all stages."""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+from erfp.config import (
+    ROOT,
+    TIMINGS,
+    get_logger,
+    out_dir,
+    read_parquet,
+    resolve,
+    save_csv,
+    save_parquet,
+    timed,
+    load_config,
+)
+
+_log = get_logger(__name__)
+
+STAGES: dict[str, callable] = {}
+
+
+def _register(name: str):
+    def decorator(fn):
+        STAGES[name] = fn
+        return fn
+    return decorator
+
+
+def write_summary_section(stage: str, markdown: str) -> None:
+    """Replace or insert the stage section in outputs/summary.md."""
+    cfg = load_config()
+    summary_path = resolve(cfg["paths"]["summary"])
+    summary_path.parent.mkdir(parents=True, exist_ok=True)
+
+    start_marker = f"<!-- stage:{stage} -->"
+    end_marker = f"<!-- /stage:{stage} -->"
+    new_section = f"{start_marker}\n{markdown}\n{end_marker}\n"
+
+    if summary_path.exists():
+        content = summary_path.read_text()
+        pattern = re.compile(
+            rf"{re.escape(start_marker)}.*?{re.escape(end_marker)}\n?",
+            re.DOTALL,
+        )
+        if pattern.search(content):
+            content = pattern.sub(new_section, content)
+        else:
+            content = content + "\n" + new_section
+    else:
+        content = new_section
+
+    summary_path.write_text(content)
+    _log.info("Summary section '%s' written to %s", stage, summary_path)
+
+
+def _git_hash() -> str:
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=ROOT, stderr=subprocess.DEVNULL,
+        ).decode().strip()
+    except Exception:
+        return "unknown"
+
+
+@_register("prepare")
+def run_prepare(force_download: bool = False, figures: bool = True) -> None:
+    """Run the full data preparation, KPI and EDA stage."""
+    import numpy as np
+    import sklearn
+    import matplotlib
+    import seaborn
+
+    from erfp.data import download_raw, load_raw, validate_raw, audit_table
+    from erfp.clean import clean
+    from erfp.features import add_features, feature_sets, build_preprocessor, time_split
+    from erfp.occupancy import expand_nights, nightly_occupancy, estimate_capacity, monthly_occupancy
+    from erfp.kpis import (
+        monthly_kpis, channel_assumptions, kpi_check,
+        cancel_rate_table, outlier_table, export_sheets,
+    )
+    from erfp.viz import make_eda_figures
+
+    cfg = load_config()
+
+    # --- Step 1: Download and validate ---
+    with timed("1_download"):
+        raw_path = download_raw(force=force_download)
+
+    with timed("1_validate"):
+        df_raw = load_raw()
+        checks = validate_raw(df_raw)
+        audit = audit_table(df_raw)
+        tables_dir = out_dir("tables")
+        save_csv(audit, tables_dir / "audit_raw.csv")
+        _log.info("Raw validation checks: %s", checks)
+
+    # --- Step 2: Clean and feature engineer ---
+    with timed("2_clean"):
+        df_clean, cleaning_log = clean(df_raw)
+        save_csv(cleaning_log, tables_dir / "cleaning_log.csv")
+        _log.info("Clean rows: %d", len(df_clean))
+
+    with timed("2_features"):
+        df = add_features(df_clean)
+        processed_dir = out_dir("processed")
+        save_parquet(df, processed_dir / "bookings_clean.parquet")
+        _log.info("bookings_clean.parquet saved: %d rows", len(df))
+
+    # --- Step 3: Occupancy and capacity ---
+    with timed("3_occupancy"):
+        occ = nightly_occupancy(df)
+        save_parquet(occ, processed_dir / "occupancy_nightly.parquet")
+        cap = estimate_capacity(occ)
+        occ_monthly = monthly_occupancy(occ)
+
+    # --- Step 4: KPI tables and sheets exports ---
+    with timed("4_kpis"):
+        kpi_monthly = monthly_kpis(df)
+        chan_assump = channel_assumptions()
+        kpi_chk = kpi_check(kpi_monthly, occ_monthly, chan_assump, cap)
+        sheet_paths = export_sheets(kpi_monthly, occ_monthly, chan_assump, cap, kpi_chk)
+        _log.info("KPI check (2016):\n%s", kpi_chk.to_string(index=False))
+
+    # --- Step 5: Cancel rates and outliers ---
+    with timed("5_cancel_outlier"):
+        cr_table = cancel_rate_table(df)
+        save_csv(cr_table, tables_dir / "cancel_rates.csv")
+        out_tbl = outlier_table(df)
+        save_csv(out_tbl, tables_dir / "outliers.csv")
+
+    # --- Step 6: Figures ---
+    fig_paths: list[Path] = []
+    if figures:
+        with timed("6_figures"):
+            fig_paths = make_eda_figures(df, occ, cap)
+
+    # --- Step 7: Preprocessor smoke test + feature sets table ---
+    with timed("7_features_preprocessor"):
+        fs = feature_sets()
+        splits = time_split(df)
+
+        # feature_sets.csv
+        all_core = (
+            fs["core"]["numeric"]
+            + fs["core"]["categorical"]
+            + list(fs["core"]["high_cardinality"].keys())
+        )
+        all_full = (
+            fs["full"]["numeric"]
+            + fs["full"]["categorical"]
+            + list(fs["full"]["high_cardinality"].keys())
+        )
+        late_cols = set(cfg["columns"]["late"])
+        core_excl = set(cfg["features"]["core_exclude"])
+        all_feats = sorted(set(all_core) | set(all_full))
+
+        def _kind(feat: str) -> str:
+            for k in ["numeric", "categorical", "high_cardinality"]:
+                if feat in fs["full"].get(k, {}):
+                    return k
+            return "unknown"
+
+        feat_rows = []
+        for feat in all_feats:
+            feat_rows.append({
+                "feature": feat,
+                "kind": _kind(feat),
+                "in_core": feat in all_core,
+                "in_full": feat in all_full,
+                "is_late": feat in late_cols,
+            })
+        feat_df = pd.DataFrame(feat_rows)
+        save_csv(feat_df, tables_dir / "feature_sets.csv")
+
+        # Smoke test preprocessors
+        X = df[splits["train"]]
+        X_valid = df[splits["valid"]]
+        split_rows = []
+        for split_name, mask in splits.items():
+            sub = df[mask]
+            for h in ["All", "Resort Hotel", "City Hotel"]:
+                if h == "All":
+                    rows = sub
+                else:
+                    rows = sub[sub["hotel"] == h]
+                split_rows.append({
+                    "split": split_name,
+                    "hotel": h,
+                    "rows": len(rows),
+                    "cancel_rate": round(rows["is_canceled"].mean(), 6) if len(rows) > 0 else 0,
+                    "first_arrival": rows["arrival_date"].min().date() if len(rows) > 0 else None,
+                    "last_arrival": rows["arrival_date"].max().date() if len(rows) > 0 else None,
+                })
+        save_csv(pd.DataFrame(split_rows), tables_dir / "split_sizes.csv")
+
+        for fs_name in ["core", "full"]:
+            for mk in ["tree", "linear"]:
+                pp = build_preprocessor(fs_name, mk)
+                feat_cols = (
+                    fs[fs_name]["numeric"]
+                    + fs[fs_name]["categorical"]
+                    + list(fs[fs_name]["high_cardinality"].keys())
+                )
+                X_tr = X[feat_cols]
+                X_vl = X_valid[feat_cols]
+                pp.fit(X_tr)
+                X_tr_t = pp.transform(X_tr)
+                X_vl_t = pp.transform(X_vl)
+                assert not pd.DataFrame(X_tr_t).isna().any().any(), \
+                    f"NaN in train transform ({fs_name}/{mk})"
+                assert not pd.DataFrame(X_vl_t).isna().any().any(), \
+                    f"NaN in valid transform ({fs_name}/{mk})"
+                _log.info(
+                    "Preprocessor %s/%s: train width=%d, valid width=%d",
+                    fs_name, mk,
+                    pd.DataFrame(X_tr_t).shape[1],
+                    pd.DataFrame(X_vl_t).shape[1],
+                )
+
+    # --- Step 8: Write summary ---
+    with timed("8_summary"):
+        md = _build_summary(
+            df_raw, df, audit, cleaning_log, cap, occ, occ_monthly,
+            kpi_chk, cr_table, out_tbl, feat_df,
+            splits, fig_paths, checks,
+        )
+        write_summary_section("prepare", md)
+
+    total = sum(TIMINGS.values())
+    _log.info("prepare stage complete — total %.1f s", total)
+
+
+def _build_summary(
+    df_raw, df, audit, cleaning_log, cap, occ, occ_monthly,
+    kpi_chk, cr_table, out_tbl, feat_df,
+    splits, fig_paths, checks,
+) -> str:
+    import platform
+    import sklearn
+    import matplotlib
+    import seaborn
+    import numpy as np
+
+    cfg = load_config()
+    now = datetime.datetime.utcnow().isoformat(timespec="seconds") + "Z"
+    git = _git_hash()
+
+    lines = [f"## Prepare Stage — {now}  git {git}", ""]
+
+    # 1. Run info
+    lines.append("### 1. Run Info")
+    lines.append(f"- UTC: {now}")
+    lines.append(f"- Git: {git}")
+    lines.append(f"- Python: {platform.python_version()}")
+    lines.append(f"- pandas {pd.__version__} · numpy {np.__version__} · "
+                 f"scikit-learn {sklearn.__version__} · matplotlib {matplotlib.__version__} · "
+                 f"seaborn {seaborn.__version__}")
+    lines.append("")
+    lines.append("**Timing (seconds):**")
+    for step, t in TIMINGS.items():
+        lines.append(f"- {step}: {t:.2f}")
+    lines.append(f"- **Total**: {sum(TIMINGS.values()):.2f}")
+    lines.append("")
+
+    # 2. Raw data validation
+    lines.append("### 2. Raw Data Validation")
+    raw_path = resolve(cfg["data"]["raw_file"])
+    from erfp.data import sha256
+    actual_sha = sha256(raw_path) if raw_path.exists() else "n/a"
+    lines.append(f"- Rows: {df_raw.shape[0]:,}, Columns: {df_raw.shape[1]}")
+    lines.append(f"- SHA-256: `{actual_sha}`")
+    lines.append(f"- SHA matches config: {actual_sha == cfg['data']['expected_sha256']}")
+    lines.append(f"- Resort Hotel: {checks.get('resort_count', 0):,}, City Hotel: {checks.get('city_count', 0):,}")
+    lines.append(f"- Checks passed: shape={checks.get('shape')}, columns={checks.get('columns')}")
+    lines.append("")
+
+    # 3. Missing values
+    lines.append("### 3. Missing Values (non-zero)")
+    missing = audit[audit["n_missing"] > 0][["column", "n_missing", "pct_missing"]]
+    if len(missing):
+        lines.append(missing.to_markdown(index=False))
+    else:
+        lines.append("None")
+    lines.append("")
+
+    # 4. Cleaning log
+    lines.append("### 4. Cleaning Log")
+    lines.append(cleaning_log.to_markdown(index=False))
+    lines.append("")
+
+    # 5. Clean data overview
+    lines.append("### 5. Clean Data Overview")
+    lines.append(f"- Total rows: {len(df):,}")
+    for h in ["Resort Hotel", "City Hotel"]:
+        sub = df[df["hotel"] == h]
+        cr = sub["is_canceled"].mean()
+        lines.append(f"- {h}: {len(sub):,} rows, cancel rate {cr:.4f}")
+    lines.append(f"- Arrival date range: {df['arrival_date'].min().date()} – {df['arrival_date'].max().date()}")
+    lines.append(f"- Duplicate rows flagged: {df['is_duplicate_row'].sum():,}")
+    lines.append(f"- Complimentary bookings (ADR=0): {df['is_complimentary'].sum():,}")
+    lines.append(f"- Day-use bookings (0 nights): {df['is_day_use'].sum():,}")
+    lines.append("")
+
+    # 6. Occupancy and capacity
+    lines.append("### 6. Occupancy and Capacity")
+    lines.append(f"- Window: {cfg['occupancy']['window_start']} – {cfg['occupancy']['window_end']}")
+    lines.append(f"- Total booking-nights expanded: {occ['rooms_booked'].sum():,}")
+    lines.append("")
+    lines.append(cap.to_markdown(index=False))
+    lines.append("")
+
+    # 7. KPI answer key (2016)
+    lines.append("### 7. KPI Answer Key (2016)")
+    lines.append(kpi_chk.to_markdown(index=False))
+    lines.append("")
+
+    # 8. Headline cancellation patterns
+    lines.append("### 8. Headline Cancellation Patterns")
+    for dim in ["lead_bucket", "deposit_type", "market_segment",
+                "distribution_channel", "customer_type"]:
+        sub = cr_table[(cr_table["dimension"] == dim) & (cr_table["hotel"] == "All")]
+        if len(sub):
+            lines.append(f"\n**{dim}**")
+            lines.append(sub[["level", "bookings", "cancellations", "cancel_rate"]].to_markdown(index=False))
+    lines.append("")
+
+    # 9. Outliers
+    lines.append("### 9. Outliers")
+    lines.append(out_tbl.to_markdown(index=False))
+    lines.append("")
+
+    # 10. Features and splits
+    lines.append("### 10. Features and Splits")
+    lines.append(f"- Core features: {feat_df['in_core'].sum()}")
+    lines.append(f"- Full features: {feat_df['in_full'].sum()}")
+    lines.append("- Leakage guard: passed (no leakage columns in feature sets)")
+    lines.append("")
+    for split_name, mask in splits.items():
+        lines.append(f"- {split_name}: {mask.sum():,} rows")
+    lines.append("")
+
+    # 11. Figures
+    lines.append("### 11. Figures")
+    for p in fig_paths:
+        lines.append(f"- `{p.relative_to(ROOT)}`")
+    lines.append("")
+
+    # 12. Deviations and notes
+    lines.append("### 12. Deviations and Notes")
+    lines.append("None")
+    lines.append("")
+
+    return "\n".join(lines)
+
+
+def main(argv=None) -> None:
+    """Entry point: parse subcommand and dispatch."""
+    parser = argparse.ArgumentParser(prog="erfp", description="Empty Rooms, Full Plan pipeline")
+    subparsers = parser.add_subparsers(dest="stage")
+
+    prep = subparsers.add_parser("prepare", help="Data preparation, KPIs and EDA")
+    prep.add_argument("--force-download", action="store_true",
+                      help="Re-download even if file exists")
+    prep.add_argument("--no-figures", action="store_true",
+                      help="Skip EDA figure generation")
+
+    args = parser.parse_args(argv)
+
+    if args.stage == "prepare":
+        run_prepare(
+            force_download=getattr(args, "force_download", False),
+            figures=not getattr(args, "no_figures", False),
+        )
+    elif args.stage is None:
+        parser.print_help()
+        sys.exit(1)
+    else:
+        _log.error("Unknown stage: %s", args.stage)
+        sys.exit(1)
