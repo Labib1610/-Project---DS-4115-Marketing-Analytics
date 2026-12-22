@@ -25,7 +25,8 @@ def expand_nights(df: pd.DataFrame, stayed_only: bool = False) -> pd.DataFrame:
     total = int(nights.sum())
 
     idx_rep = np.repeat(src.index.to_numpy(), nights)
-    offsets = np.concatenate([np.arange(n) for n in nights])
+    starts = np.concatenate([[0], nights[:-1].cumsum()])
+    offsets = np.arange(total) - np.repeat(starts, nights)
 
     base_dates = src["arrival_date"].to_numpy(dtype="datetime64[D]")
     dates = base_dates[idx_rep] + offsets.astype("timedelta64[D]")

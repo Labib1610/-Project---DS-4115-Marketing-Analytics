@@ -225,6 +225,7 @@ def outlier_table(df: pd.DataFrame) -> pd.DataFrame:
             "q1": q1,
             "q3": q3,
             "iqr": iqr,
+            "iqr_valid": iqr > 0,
             "lower": lower,
             "upper": upper,
             "n_below": int((s < lower).sum()),

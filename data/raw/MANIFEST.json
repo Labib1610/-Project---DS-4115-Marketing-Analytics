@@ -1,0 +1,9 @@
+{
+  "source": "TidyTuesday / Kaggle Hotel Booking Demand",
+  "url": "https://raw.githubusercontent.com/rfordatascience/tidytuesday/master/data/2020/2020-02-11/hotels.csv",
+  "sha256": "7c2ae42a7353905ea136e5c2287f17c92c5435826598bfbb8491c6f0c7b1fc06",
+  "rows": 119390,
+  "columns": 32,
+  "downloaded_utc": "2026-12-22T14:29:57.419996+00:00",
+  "sha_matches_config": true
+}

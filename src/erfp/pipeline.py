@@ -241,6 +241,41 @@ def run_prepare(force_download: bool = False, figures: bool = True) -> None:
     _log.info("prepare stage complete — total %.1f s", total)
 
 
+_KPI_MONEY = {
+    "Revenue lost", "Revenue realized", "Net revenue after commission",
+    "ADR realized", "RevPAR",
+}
+_KPI_RATE = {
+    "Cancellation rate", "Direct share", "Repeat-guest rate", "Occupancy",
+}
+_KPI_INT = {
+    "Bookings", "Cancellations", "Room-nights lost", "Room-nights realized",
+    "Room-nights sold (stay dates)", "Available room-nights",
+    "Est. rooms (capacity)",
+}
+
+
+def _format_kpi_check(kpi_chk: pd.DataFrame) -> str:
+    """Format kpi_check for Markdown: money 2 dp + thousands, counts int, rates 4 dp."""
+    display = kpi_chk.copy()
+    for col in ["Resort Hotel", "City Hotel"]:
+        formatted = []
+        for _, row in kpi_chk.iterrows():
+            v = row[col]
+            label = row["kpi"]
+            if label in _KPI_MONEY:
+                formatted.append(f"{v:,.2f}")
+            elif label in _KPI_RATE:
+                formatted.append(f"{v:.4f}")
+            elif label == "Avg lead time (days)":
+                formatted.append(f"{v:,.2f}")
+            else:
+                formatted.append(f"{int(round(v)):,}")
+        display[col] = formatted
+    # disable_numparse prevents tabulate from re-interpreting formatted strings as floats
+    return display.to_markdown(index=False, disable_numparse=True)
+
+
 def _build_summary(
     df_raw, df, audit, cleaning_log, cap, occ, occ_monthly,
     kpi_chk, cr_table, out_tbl, feat_df,
@@ -322,22 +357,40 @@ def _build_summary(
 
     # 7. KPI answer key (2016)
     lines.append("### 7. KPI Answer Key (2016)")
-    lines.append(kpi_chk.to_markdown(index=False))
+    lines.append(_format_kpi_check(kpi_chk))
     lines.append("")
 
     # 8. Headline cancellation patterns
     lines.append("### 8. Headline Cancellation Patterns")
-    for dim in ["lead_bucket", "deposit_type", "market_segment",
-                "distribution_channel", "customer_type"]:
-        sub = cr_table[(cr_table["dimension"] == dim) & (cr_table["hotel"] == "All")]
+
+    for dim in ["lead_bucket", "deposit_type"]:
+        sub = cr_table[(cr_table["dimension"] == dim) & (cr_table["hotel"] == "All")].copy()
         if len(sub):
             lines.append(f"\n**{dim}**")
-            lines.append(sub[["level", "bookings", "cancellations", "cancel_rate"]].to_markdown(index=False))
+            sub2 = sub[["level", "bookings", "cancellations", "cancel_rate"]].copy()
+            sub2["bookings"] = sub2["bookings"].apply(lambda v: f"{int(v):,}")
+            sub2["cancellations"] = sub2["cancellations"].apply(lambda v: f"{int(v):,}")
+            sub2["cancel_rate"] = sub2["cancel_rate"].apply(lambda v: f"{v:.4f}")
+            lines.append(sub2.to_markdown(index=False))
+
+    # Five largest market segments by bookings
+    seg_all = cr_table[(cr_table["dimension"] == "market_segment") & (cr_table["hotel"] == "All")].copy()
+    if len(seg_all):
+        top5 = seg_all.nlargest(5, "bookings")
+        lines.append("\n**market_segment (5 largest by bookings)**")
+        top5_fmt = top5[["level", "bookings", "cancellations", "cancel_rate"]].copy()
+        top5_fmt["bookings"] = top5_fmt["bookings"].apply(lambda v: f"{int(v):,}")
+        top5_fmt["cancellations"] = top5_fmt["cancellations"].apply(lambda v: f"{int(v):,}")
+        top5_fmt["cancel_rate"] = top5_fmt["cancel_rate"].apply(lambda v: f"{v:.4f}")
+        lines.append(top5_fmt.to_markdown(index=False))
     lines.append("")
 
     # 9. Outliers
     lines.append("### 9. Outliers")
     lines.append(out_tbl.to_markdown(index=False))
+    invalid = out_tbl[~out_tbl["iqr_valid"]]["variable"].tolist()
+    if invalid:
+        lines.append(f"\n*Note: IQR = 0 for {', '.join(invalid)} — fence flags are not meaningful for these variables.*")
     lines.append("")
 
     # 10. Features and splits

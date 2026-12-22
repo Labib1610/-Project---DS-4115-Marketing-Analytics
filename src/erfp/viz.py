@@ -271,36 +271,47 @@ def fig_adr_by_room_type(df: pd.DataFrame) -> plt.Figure:
 
 
 def fig_booking_funnel(df: pd.DataFrame) -> plt.Figure:
-    """eda_08: per hotel — booked → not cancelled → checked out, with Canceled vs No-Show split."""
+    """eda_08: one stacked bar per hotel — Checked Out | Canceled | No-Show."""
     set_style()
-    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
-    fig.suptitle("Booking Funnel by Hotel", fontsize=12)
+    fig, ax = plt.subplots(figsize=(11, 4))
+    ax.set_title("Where Bookings End Up", fontsize=12)
 
-    for ax, hotel in zip(axes, _HOTELS):
-        sub = df[df["hotel"] == hotel]
-        total = len(sub)
-        not_cancelled = int((sub["is_canceled"] == 0).sum())
-        checked_out = int((sub["reservation_status"] == "Check-Out").sum())
-        canceled = int((sub["reservation_status"] == "Canceled").sum())
-        no_show = int((sub["reservation_status"] == "No-Show").sum())
+    segment_defs = [
+        ("Check-Out",  "Checked Out", HOTEL_COLORS, 0.9),
+        ("Canceled",   "Canceled",    {"Resort Hotel": "#e9c46a", "City Hotel": "#e9c46a"}, 0.9),
+        ("No-Show",    "No-Show",     {"Resort Hotel": "#f4a261", "City Hotel": "#f4a261"}, 0.9),
+    ]
 
-        stages = [("Booked", total, 1.0), ("Not Cancelled", not_cancelled, 0.75), ("Checked Out", checked_out, 0.55)]
-        for stage_name, cnt, alpha in stages:
-            bar = ax.barh([stage_name], [cnt], color=HOTEL_COLORS[hotel], alpha=alpha)
-            ax.text(cnt + total * 0.005, bar[0].get_y() + bar[0].get_height() / 2,
-                    f"{cnt:,}", va="center", fontsize=9)
+    hotel_order = list(reversed(_HOTELS))  # Resort on top
+    lefts = {h: 0 for h in hotel_order}
+    legend_added: set = set()
 
-        ax.barh(["Canceled"], [canceled], color="#e9c46a", alpha=0.9)
-        ax.text(canceled + total * 0.005, 0,
-                f"{canceled:,}", va="center", fontsize=8)
-        ax.barh(["No-Show"], [no_show], color="#f4a261", alpha=0.9)
-        ax.text(no_show + total * 0.005, -1,
-                f"{no_show:,}", va="center", fontsize=8)
+    for status, label, color_map, alpha in segment_defs:
+        for hotel in hotel_order:
+            sub = df[df["hotel"] == hotel]
+            total = len(sub)
+            count = int((sub["reservation_status"] == status).sum())
+            pct = count / total * 100
+            color = color_map[hotel] if isinstance(color_map, dict) else color_map
+            lbl = label if label not in legend_added else ""
+            if lbl:
+                legend_added.add(label)
+            bar = ax.barh([hotel], [count], left=lefts[hotel],
+                          color=color, alpha=alpha, label=lbl)
+            # Label from bar coordinates
+            bx = bar[0].get_x()
+            bw = bar[0].get_width()
+            by = bar[0].get_y() + bar[0].get_height() / 2
+            if bw > total * 0.025:
+                txt_color = "black" if color in ("#e9c46a", "#f4a261") else "white"
+                ax.text(bx + bw / 2, by,
+                        f"{count:,}\n({pct:.1f}%)",
+                        ha="center", va="center", fontsize=8, color=txt_color)
+            lefts[hotel] += count
 
-        ax.set_title(hotel)
-        ax.set_xlabel("Number of Bookings")
-        ax.invert_yaxis()
-
+    ax.set_xlabel("Number of Bookings")
+    ax.set_xlim(0, max(lefts.values()) * 1.02)
+    ax.legend(loc="lower right", fontsize=8)
     fig.tight_layout()
     return fig
 
@@ -446,29 +457,24 @@ def make_eda_figures(
     capacity: pd.DataFrame,
 ) -> list[Path]:
     """Generate all 13 EDA figures and return their paths."""
-    funcs_names = [
-        (fig_bookings_by_month, "eda_01_bookings_by_month"),
-        (fig_cancel_rate_by_lead_bucket, "eda_02_cancel_rate_by_lead_bucket"),
-        (fig_cancel_rate_by_deposit_type, "eda_03_cancel_rate_by_deposit_type"),
-        (fig_cancel_rate_by_market_segment, "eda_04_cancel_rate_by_market_segment"),
+    df_figures = [
+        (fig_bookings_by_month,            "eda_01_bookings_by_month"),
+        (fig_cancel_rate_by_lead_bucket,   "eda_02_cancel_rate_by_lead_bucket"),
+        (fig_cancel_rate_by_deposit_type,  "eda_03_cancel_rate_by_deposit_type"),
+        (fig_cancel_rate_by_market_segment,"eda_04_cancel_rate_by_market_segment"),
         (fig_cancel_rate_by_customer_type, "eda_05_cancel_rate_by_customer_type"),
-        (fig_adr_by_month, "eda_06_adr_by_month"),
-        (fig_adr_by_room_type, "eda_07_adr_by_room_type"),
-        (fig_booking_funnel, "eda_08_booking_funnel"),
-        (fig_correlation_heatmap, "eda_09_correlation_heatmap"),
-        (fig_cancel_rate_top_countries, "eda_10_cancel_rate_top_countries"),
-        (None, "eda_11_nightly_occupancy"),  # needs occ and capacity
-        (fig_outlier_boxplots, "eda_12_outlier_boxplots"),
-        (fig_revenue_realized_vs_lost, "eda_13_revenue_realized_vs_lost"),
+        (fig_adr_by_month,                 "eda_06_adr_by_month"),
+        (fig_adr_by_room_type,             "eda_07_adr_by_room_type"),
+        (fig_booking_funnel,               "eda_08_booking_funnel"),
+        (fig_correlation_heatmap,          "eda_09_correlation_heatmap"),
+        (fig_cancel_rate_top_countries,    "eda_10_cancel_rate_top_countries"),
+    ]
+    post_11 = [
+        (fig_outlier_boxplots,             "eda_12_outlier_boxplots"),
+        (fig_revenue_realized_vs_lost,     "eda_13_revenue_realized_vs_lost"),
     ]
 
-    paths = []
-    for fn, name in funcs_names:
-        if name == "eda_11_nightly_occupancy":
-            fig = fig_nightly_occupancy(occ, capacity)
-        else:
-            fig = fn(df)
-        p = savefig(fig, name)
-        paths.append(p)
-
+    paths = [savefig(fn(df), name) for fn, name in df_figures]
+    paths.append(savefig(fig_nightly_occupancy(occ, capacity), "eda_11_nightly_occupancy"))
+    paths.extend(savefig(fn(df), name) for fn, name in post_11)
     return paths

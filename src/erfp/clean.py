@@ -71,14 +71,10 @@ def clean(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     none_label = c["none_label"]
     n_agent = int(out["agent"].isna().sum())
     n_company = int(out["company"].isna().sum())
-    out["agent"] = out["agent"].astype(object).where(out["agent"].notna(), None)
-    out["agent"] = out["agent"].apply(
-        lambda x: none_label if x is None else str(int(float(x)))
-    )
-    out["company"] = out["company"].astype(object).where(out["company"].notna(), None)
-    out["company"] = out["company"].apply(
-        lambda x: none_label if x is None else str(int(float(x)))
-    )
+    for col, n_null in [("agent", n_agent), ("company", n_company)]:
+        mask_null = out[col].isna()
+        out[col] = out[col].astype("Int64").astype(str)
+        out[col] = out[col].where(~mask_null, none_label)
     _log_step("3", "agent_company_none", before, before,
               n_agent + n_company,
               f"agent: {n_agent} None; company: {n_company} None → '{none_label}'")

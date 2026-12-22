@@ -1,23 +1,23 @@
 <!-- stage:prepare -->
-## Prepare Stage — 2026-12-22T14:12:27Z  git 769b4d3
+## Prepare Stage — 2026-12-22T14:29:56Z  git 2e87e6c
 
 ### 1. Run Info
-- UTC: 2026-12-22T14:12:27Z
-- Git: 769b4d3
+- UTC: 2026-12-22T14:29:56Z
+- Git: 2e87e6c
 - Python: 3.12.3
 - pandas 3.1.2 · numpy 2.5.5 · scikit-learn 1.10.0 · matplotlib 3.11.2 · seaborn 0.13.2
 
 **Timing (seconds):**
 - 1_download: 0.02
 - 1_validate: 0.05
-- 2_clean: 0.21
-- 2_features: 0.11
-- 3_occupancy: 0.22
-- 4_kpis: 0.02
-- 5_cancel_outlier: 0.19
-- 6_figures: 2.86
-- 7_features_preprocessor: 0.90
-- **Total**: 4.58
+- 2_clean: 0.17
+- 2_features: 0.12
+- 3_occupancy: 0.14
+- 4_kpis: 0.04
+- 5_cancel_outlier: 0.21
+- 6_figures: 2.77
+- 7_features_preprocessor: 0.88
+- **Total**: 4.40
 
 ### 2. Raw Data Validation
 - Rows: 119,390, Columns: 32
@@ -66,81 +66,63 @@
 | Resort Hotel |         184 |       0.99 |         187 |
 
 ### 7. KPI Answer Key (2016)
-| kpi                           |    Resort Hotel |      City Hotel |
-|:------------------------------|----------------:|----------------:|
-| Bookings                      | 18564           | 38058           |
-| Cancellations                 |  4928           | 15395           |
-| Cancellation rate             |     0.26546     |     0.404514    |
-| Room-nights lost              | 22222           | 47145           |
-| Revenue lost                  |     2.26965e+06 |     4.92205e+06 |
-| Revenue realized              |     4.81109e+06 |     6.85561e+06 |
-| Room-nights realized          | 53966           | 65424           |
-| ADR realized                  |    89.1505      |   104.787       |
-| Avg lead time (days)          |    92.1411      |   108.207       |
-| Direct share                  |     0.158479    |     0.071155    |
-| Repeat-guest rate             |     0.046488    |     0.023359    |
-| Net revenue after commission  |     4.1302e+06  |     5.77358e+06 |
-| Est. rooms (capacity)         |   184           |   224           |
-| Room-nights sold (stay dates) | 54025           | 65387           |
-| Available room-nights         | 67344           | 81984           |
-| Occupancy                     |     0.802224    |     0.797558    |
-| RevPAR                        |    71.6142      |    83.548       |
+| kpi                           | Resort Hotel   | City Hotel   |
+|:------------------------------|:---------------|:-------------|
+| Bookings                      | 18,564         | 38,058       |
+| Cancellations                 | 4,928          | 15,395       |
+| Cancellation rate             | 0.2655         | 0.4045       |
+| Room-nights lost              | 22,222         | 47,145       |
+| Revenue lost                  | 2,269,646.64   | 4,922,053.13 |
+| Revenue realized              | 4,811,093.43   | 6,855,611.85 |
+| Room-nights realized          | 53,966         | 65,424       |
+| ADR realized                  | 89.15          | 104.79       |
+| Avg lead time (days)          | 92.14          | 108.21       |
+| Direct share                  | 0.1585         | 0.0712       |
+| Repeat-guest rate             | 0.0465         | 0.0234       |
+| Net revenue after commission  | 4,130,198.18   | 5,773,582.43 |
+| Est. rooms (capacity)         | 184            | 224          |
+| Room-nights sold (stay dates) | 54,025         | 65,387       |
+| Available room-nights         | 67,344         | 81,984       |
+| Occupancy                     | 0.8022         | 0.7976       |
+| RevPAR                        | 71.61          | 83.55        |
 
 ### 8. Headline Cancellation Patterns
 
 **lead_bucket**
 | level   |   bookings |   cancellations |   cancel_rate |
 |:--------|-----------:|----------------:|--------------:|
-| 0-7     |      19635 |            1885 |      0.096002 |
-| 8-30    |      18945 |            5283 |      0.27886  |
-| 31-90   |      29528 |           11140 |      0.377269 |
-| 91-180  |      26420 |           11819 |      0.44735  |
-| 180+    |      24680 |           14071 |      0.570138 |
+| 0-7     |     19,635 |           1,885 |        0.096  |
+| 8-30    |     18,945 |           5,283 |        0.2789 |
+| 31-90   |     29,528 |          11,140 |        0.3773 |
+| 91-180  |     26,420 |          11,819 |        0.4474 |
+| 180+    |     24,680 |          14,071 |        0.5701 |
 
 **deposit_type**
 | level      |   bookings |   cancellations |   cancel_rate |
 |:-----------|-----------:|----------------:|--------------:|
-| No Deposit |     104460 |           29669 |      0.284023 |
-| Non Refund |      14586 |           14493 |      0.993624 |
-| Refundable |        162 |              36 |      0.222222 |
+| No Deposit |    104,460 |          29,669 |        0.284  |
+| Non Refund |     14,586 |          14,493 |        0.9936 |
+| Refundable |        162 |              36 |        0.2222 |
 
-**market_segment**
+**market_segment (5 largest by bookings)**
 | level         |   bookings |   cancellations |   cancel_rate |
 |:--------------|-----------:|----------------:|--------------:|
-| Aviation      |        235 |              52 |      0.221277 |
-| Complementary |        728 |              89 |      0.122253 |
-| Corporate     |       5282 |             991 |      0.187618 |
-| Direct        |      12582 |            1934 |      0.153712 |
-| Groups        |      19790 |           12094 |      0.611117 |
-| Offline TA/TO |      24181 |            8301 |      0.343286 |
-| Online TA     |      56408 |           20735 |      0.36759  |
-| Undefined     |          2 |               2 |      1        |
-
-**distribution_channel**
-| level     |   bookings |   cancellations |   cancel_rate |
-|:----------|-----------:|----------------:|--------------:|
-| Corporate |       6651 |            1467 |      0.220568 |
-| Direct    |      14610 |            2555 |      0.17488  |
-| GDS       |        193 |              37 |      0.19171  |
-| TA/TO     |      97749 |           40135 |      0.410592 |
-| Undefined |          5 |               4 |      0.8      |
-
-**customer_type**
-| level           |   bookings |   cancellations |   cancel_rate |
-|:----------------|-----------:|----------------:|--------------:|
-| Contract        |       4072 |            1262 |      0.309921 |
-| Group           |        574 |              58 |      0.101045 |
-| Transient       |      89475 |           36493 |      0.407857 |
-| Transient-Party |      25087 |            6385 |      0.254514 |
+| Online TA     |     56,408 |          20,735 |        0.3676 |
+| Offline TA/TO |     24,181 |           8,301 |        0.3433 |
+| Groups        |     19,790 |          12,094 |        0.6111 |
+| Direct        |     12,582 |           1,934 |        0.1537 |
+| Corporate     |      5,282 |             991 |        0.1876 |
 
 ### 9. Outliers
-| variable             |   q1 |   q3 |   iqr |   lower |   upper |   n_below |   n_above |   n_abs_z_gt_3 |   max |
-|:---------------------|-----:|-----:|------:|--------:|--------:|----------:|----------:|---------------:|------:|
-| adr                  | 69.5 |  126 |  56.5 |  -15.25 |  210.75 |         0 |      3863 |           1434 |   510 |
-| lead_time            | 18   |  161 | 143   | -196.5  |  375.5  |         0 |      2981 |           1453 |   737 |
-| total_nights         |  2   |    4 |   2   |   -1    |    7    |         0 |      5225 |           1703 |    69 |
-| total_guests         |  2   |    2 |   0   |    2    |    2    |     22581 |     14578 |            154 |    55 |
-| days_in_waiting_list |  0   |    0 |   0   |    0    |    0    |         0 |      3693 |           1867 |   391 |
+| variable             |   q1 |   q3 |   iqr | iqr_valid   |   lower |   upper |   n_below |   n_above |   n_abs_z_gt_3 |   max |
+|:---------------------|-----:|-----:|------:|:------------|--------:|--------:|----------:|----------:|---------------:|------:|
+| adr                  | 69.5 |  126 |  56.5 | True        |  -15.25 |  210.75 |         0 |      3863 |           1434 |   510 |
+| lead_time            | 18   |  161 | 143   | True        | -196.5  |  375.5  |         0 |      2981 |           1453 |   737 |
+| total_nights         |  2   |    4 |   2   | True        |   -1    |    7    |         0 |      5225 |           1703 |    69 |
+| total_guests         |  2   |    2 |   0   | False       |    2    |    2    |     22581 |     14578 |            154 |    55 |
+| days_in_waiting_list |  0   |    0 |   0   | False       |    0    |    0    |         0 |      3693 |           1867 |   391 |
+
+*Note: IQR = 0 for total_guests, days_in_waiting_list — fence flags are not meaningful for these variables.*
 
 ### 10. Features and Splits
 - Core features: 31
