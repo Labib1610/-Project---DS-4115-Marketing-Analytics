@@ -169,3 +169,85 @@ kpi:
     Complementary: 0.00
     Aviation: 0.05
     Undefined: 0.00
+
+model:
+  feature_set: core              # honest set: no leakage, no late features, no country
+  add_segment_feature: true      # add segment_id from segments.parquet as a categorical
+  fit_on: train                  # models fit on train only
+  calibrate_on: valid            # calibration and threshold choice use valid only
+  evaluate_on: test              # test is touched once, for final numbers
+  candidates: [rate_table, logreg, random_forest, lightgbm]
+  rate_table_keys: [hotel, deposit_type, lead_bucket]   # baseline: train cancel rate per cell
+  tuning:                        # small grids, chosen by validation ROC AUC
+    logreg: {C: [0.01, 0.1, 1.0, 10.0]}
+    random_forest: {n_estimators: [300], min_samples_leaf: [2, 5, 10], max_features: ["sqrt", 0.3]}
+    lightgbm: {num_leaves: [15, 31, 63], min_child_samples: [20, 50, 100],
+               learning_rate: 0.05, n_estimators_max: 2000, early_stopping_rounds: 50}
+  quick_tuning:                  # used with --quick (smoke runs and tests)
+    logreg: {C: [1.0]}
+    random_forest: {n_estimators: [100], min_samples_leaf: [5], max_features: ["sqrt"]}
+    lightgbm: {num_leaves: [31], min_child_samples: [50],
+               learning_rate: 0.1, n_estimators_max: 300, early_stopping_rounds: 20}
+  imbalance_methods: [none, class_weight, smote]   # compared on logreg and lightgbm
+  calibration_methods: [sigmoid, isotonic]
+  calibration_bins: 10           # equal-frequency bins for reliability curves and ECE
+  shap_sample: 5000              # test rows used for SHAP plots
+  n_reasons: 3                   # reasons shown per booking
+  bootstrap_samples: 500
+  leakage_audit:                 # every scenario uses the same LightGBM settings (best tuned)
+    scenarios: [honest, late_features, with_country, full, random_split,
+                random_split_dedup, target_leak]
+    random_split_test_share: 0.25
+    target_leak_column: reservation_status
+
+decision:
+  # ASSUMED economics of acting early on a booking flagged as risky
+  # (ask for an advance, or send a reconfirmation / free date-change offer).
+  # Varied in the sensitivity analysis. Values are shares of the booking's value.
+  value_column: revenue          # adr x total_nights (EUR)
+  recovery: 0.30                 # saved when we act on a booking that would have cancelled
+  friction: 0.15                 # lost when we act on a booking that would have stayed
+  strict_friction: 0.30          # tougher action (advance request) -> higher threshold
+  sensitivity:
+    recovery: [0.20, 0.30, 0.50]
+    friction: [0.05, 0.10, 0.15, 0.20, 0.30]
+  threshold_grid: {start: 0.05, stop: 0.95, step: 0.01}
+
+risk_bands:                      # thresholds come from decision.py (chosen on valid)
+  low:    {action: "Standard confirmation"}
+  medium: {action: "Reconfirmation message 7 days before arrival"}
+  high:   {action: "Ask for an advance or offer a free date change"}
+
+lite:
+  # Fields a small hotel can keep in a one-sheet booking log.
+  template_columns: [booking_id, booking_date, arrival_date, nights, adults, children,
+                     channel, room_rate, advance_paid, status]
+  channel_map:                   # dataset market_segment -> template channel
+    Online TA: online_agent
+    Offline TA/TO: offline_agent
+    Groups: group
+    Direct: direct
+    Corporate: corporate
+  channel_other: other
+  # advance_paid is recorded in the template but NOT used as a model feature:
+  # in this dataset "Non Refund" is a recording artifact (see Data facts), so the
+  # model would learn that paying an advance raises cancellations. The deposit
+  # effect is studied causally in a later stage instead.
+  exclude_features: [advance_paid]
+  property_type_default: resort  # the app's default for a Cox's Bazar resort
+
+reason_labels:                   # original column -> plain label for reason text
+  lead_time: "Booked {value:.0f} days ahead"
+  deposit_type: "Deposit type: {value}"
+  market_segment: "Booked via: {value}"
+  distribution_channel: "Channel: {value}"
+  customer_type: "Customer type: {value}"
+  total_of_special_requests: "Special requests: {value:.0f}"
+  required_car_parking_spaces: "Parking requested: {value:.0f}"
+  previous_cancellations: "Previous cancellations: {value:.0f}"
+  prior_cancel_rate: "Past cancel rate: {value:.0%}"
+  adr: "Nightly rate: EUR {value:.0f}"
+  total_nights: "Nights: {value:.0f}"
+  agent: "Agent: {value}"
+  segment_id: "Guest segment: {value}"
+  _default: "{column}: {value}"

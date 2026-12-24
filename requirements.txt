@@ -19,3 +19,7 @@ pytest>=7.4
 # ---- segmentation and package rules ----
 mlxtend>=0.23
 networkx>=3.2
+# ---- cancellation model ----
+lightgbm>=4.3
+shap>=0.45
+imbalanced-learn>=0.12
