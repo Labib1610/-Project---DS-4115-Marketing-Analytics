@@ -110,14 +110,26 @@ def build_baskets(df: pd.DataFrame) -> pd.DataFrame:
     b["room_E"] = (room_s == "E").to_numpy()
     b["room_other"] = ~room_s.isin(["A", "D", "E"]).to_numpy()
 
-    # Sanity: each mutual-exclusive group should sum to exactly 1 per row
-    item_cols = [c for c in b.columns if c != "booking_id"]
+    # Sanity: multi-item (mutually exclusive) groups must sum to exactly 1 per
+    # row; single-item groups (parking, weekend) are present/absent so must sum
+    # to 0 or 1. Any violation is a data bug and raises.
     for group_name, items in _group_items().items():
         present = [c for c in items if c in b.columns]
         row_sum = b[present].sum(axis=1)
-        n_bad = (row_sum != 1).sum()
-        if n_bad > 0:
-            _log.warning("Group '%s': %d rows with sum != 1", group_name, n_bad)
+        if len(present) == 1:
+            n_bad = int((~row_sum.isin([0, 1])).sum())
+            if n_bad > 0:
+                raise ValueError(
+                    f"Single-item group '{group_name}': {n_bad} rows with sum "
+                    f"not in {{0, 1}}"
+                )
+        else:
+            n_bad = int((row_sum != 1).sum())
+            if n_bad > 0:
+                raise ValueError(
+                    f"Multi-item group '{group_name}': {n_bad} rows with sum != 1 "
+                    f"(items must be mutually exclusive and exhaustive)"
+                )
 
     return b.reset_index(drop=True)
 
