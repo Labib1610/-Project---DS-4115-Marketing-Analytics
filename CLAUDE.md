@@ -85,7 +85,7 @@ jupyter nbconvert --to notebook --execute --inplace notebooks/<notebook>.ipynb
 ## Completed stages
 
 - `prepare` (data preparation, KPIs, EDA): done and verified — 119,208 clean rows; capacity 184 / 224; Google Sheets KPI check all OK. Do not change its outputs unless Part B asks.
-- `segment` (guest segmentation and package rules): done — k = 5 (mean seed ARI 0.998); five named segments; 4 packages; Apriori = FP-Growth confirmed; `segments.parquet` 119,208 rows. Do not change its outputs unless Part B asks.
+- `segment` (guest segmentation and package rules): done — k = 5 (mean seed ARI 0.998); five behaviour-based segments (early-planning long stays, weekday short stays, weekend breaks, last-minute direct & corporate, family holidays); 3 packages (one per upsell item: half board, parking, high requests); Apriori = FP-Growth; `segments.parquet` 119,208 rows. Do not change its outputs unless Part B asks.
 
 ## Data facts (verified on the raw file)
 
