@@ -1,0 +1,13 @@
+segment_id,segment_name,hotel,bookings,share,cancel_rate
+-1,Complimentary (ADR = 0),City Hotel,1071,0.0135,0.099
+0,Long-stay OTA planners,City Hotel,26560,0.3355,0.429
+1,OTA short-break bookers,City Hotel,25667,0.3242,0.4567
+2,OTA mid-stay couples,City Hotel,13517,0.1708,0.4127
+3,Last-minute direct loyalists,City Hotel,7046,0.089,0.344
+4,Premium OTA families,City Hotel,5301,0.067,0.3496
+-1,Complimentary (ADR = 0),Resort Hotel,739,0.0185,0.111
+0,Long-stay OTA planners,Resort Hotel,16726,0.4177,0.3315
+1,OTA short-break bookers,Resort Hotel,7667,0.1915,0.2346
+2,OTA mid-stay couples,Resort Hotel,4065,0.1015,0.2711
+3,Last-minute direct loyalists,Resort Hotel,6976,0.1742,0.1717
+4,Premium OTA families,Resort Hotel,3873,0.0967,0.3599

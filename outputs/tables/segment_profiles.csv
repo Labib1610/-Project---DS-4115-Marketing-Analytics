@@ -1,19 +1,19 @@
-segment_id,segment_name,hotel,bookings,share,median_lead_time,mean_nights,mean_adr,mean_guests,family_share,mean_special_requests,agent_share,repeat_share,parking_share,cancel_rate,revenue_share,top_market_segment,top_distribution_channel,mean_rfm_total
--1,Complimentary (ADR = 0),All,1810,0.0152,5.0,1.46,0.0,1.82,0.0608,0.605,0.5066,0.2669,0.058,0.1039,0.0,Complementary,TA/TO,6.425
-0,Long-stay OTA planners,All,43286,0.3631,116.0,5.32,104.31,1.99,0.0002,0.691,0.9874,0.0047,0.0432,0.3914,0.552,Online TA,TA/TO,7.555
-1,OTA short-break bookers,All,33334,0.2796,44.0,1.98,98.25,1.8,0.0003,0.468,1.0,0.0241,0.0553,0.4056,0.1508,Online TA,TA/TO,6.493
-2,OTA mid-stay couples,All,17582,0.1475,55.0,2.28,98.35,1.88,0.0004,0.535,0.9939,0.0126,0.0514,0.3799,0.095,Online TA,TA/TO,6.665
-3,Last-minute direct loyalists,All,14022,0.1176,10.0,2.33,84.91,1.53,0.002,0.257,0.0001,0.1408,0.1144,0.2583,0.0734,Direct,Direct,7.343
-4,Premium OTA families,All,9174,0.077,64.0,3.97,156.98,3.4,0.9995,0.928,0.9222,0.0074,0.1178,0.3539,0.1288,Online TA,TA/TO,8.081
--1,Complimentary (ADR = 0),City Hotel,1071,0.0135,3.0,1.38,0.0,1.54,0.0607,0.67,0.4771,0.3231,0.0392,0.099,0.0,Complementary,Direct,6.693
-0,Long-stay OTA planners,City Hotel,26560,0.3355,114.0,4.41,106.83,2.01,0.0003,0.673,0.9972,0.0014,0.0147,0.429,0.2683,Online TA,TA/TO,7.516
-1,OTA short-break bookers,City Hotel,25667,0.3242,59.0,2.01,102.29,1.8,0.0004,0.417,1.0,0.017,0.0213,0.4567,0.1149,Online TA,TA/TO,6.35
-2,OTA mid-stay couples,City Hotel,13517,0.1708,62.0,2.33,102.46,1.89,0.0004,0.511,0.9938,0.0061,0.0199,0.4127,0.0741,Online TA,TA/TO,6.674
-3,Last-minute direct loyalists,City Hotel,7046,0.089,15.0,2.28,98.07,1.47,0.0024,0.267,0.0,0.1492,0.0521,0.344,0.0355,Corporate,Corporate,7.519
-4,Premium OTA families,City Hotel,5301,0.067,62.0,3.37,152.36,3.31,0.9992,0.983,0.9406,0.0049,0.0573,0.3496,0.0608,Online TA,TA/TO,8.002
--1,Complimentary (ADR = 0),Resort Hotel,739,0.0185,10.0,1.58,0.0,2.23,0.0609,0.51,0.5494,0.1854,0.0853,0.111,0.0,Online TA,TA/TO,6.038
-0,Long-stay OTA planners,Resort Hotel,16726,0.4177,122.0,6.77,100.3,1.96,0.0,0.718,0.972,0.01,0.0885,0.3315,0.2837,Online TA,TA/TO,7.616
-1,OTA short-break bookers,Resort Hotel,7667,0.1915,14.0,1.91,84.74,1.79,0.0,0.642,1.0,0.0481,0.1692,0.2346,0.0359,Online TA,TA/TO,6.971
-2,OTA mid-stay couples,Resort Hotel,4065,0.1015,28.0,2.13,84.68,1.85,0.0002,0.614,0.9941,0.0342,0.1562,0.2711,0.0209,Online TA,TA/TO,6.635
-3,Last-minute direct loyalists,Resort Hotel,6976,0.1742,7.0,2.37,71.62,1.6,0.0016,0.246,0.0001,0.1323,0.1773,0.1717,0.0379,Direct,Direct,7.165
-4,Premium OTA families,Resort Hotel,3873,0.0967,67.0,4.8,163.32,3.53,0.9997,0.853,0.897,0.0108,0.2006,0.3599,0.068,Online TA,TA/TO,8.189
+segment_id,segment_name,hotel,bookings,share,median_lead_time,mean_nights,mean_adr,adr_per_guest,mean_guests,mean_weekend_share,no_weekend_share,family_share,mean_special_requests,agent_share,repeat_share,parking_share,resort_share,non_refund_share,groups_share,cancel_rate,revenue_share,top_market_segment,top_distribution_channel,mean_rfm_total
+-1,Complimentary (ADR = 0),All,1810,0.0152,5.0,1.46,0.0,0.0,1.82,0.1314,0.7746,0.0608,0.605,0.5066,0.2669,0.058,0.4083,0.0,0.1287,0.1039,0.0,Complementary,TA/TO,6.425
+0,Long-stay OTA planners,All,43286,0.3631,116.0,5.32,104.31,54.05,1.99,0.2728,0.1631,0.0002,0.691,0.9874,0.0047,0.0432,0.3864,0.0903,0.1134,0.3914,0.552,Online TA,TA/TO,7.555
+1,OTA short-break bookers,All,33334,0.2796,44.0,1.98,98.25,58.86,1.8,0.0141,0.9542,0.0003,0.468,1.0,0.0241,0.0553,0.23,0.19,0.2031,0.4056,0.1508,Online TA,TA/TO,6.493
+2,OTA mid-stay couples,All,17582,0.1475,55.0,2.28,98.35,55.71,1.88,0.693,0.0,0.0004,0.535,0.9939,0.0126,0.0514,0.2312,0.1355,0.2249,0.3799,0.095,Online TA,TA/TO,6.665
+3,Last-minute direct loyalists,All,14022,0.1176,10.0,2.33,84.91,60.42,1.53,0.2172,0.6003,0.002,0.257,0.0001,0.1408,0.1144,0.4975,0.1396,0.2759,0.2583,0.0734,Direct,Direct,7.343
+4,Premium OTA families,All,9174,0.077,64.0,3.97,156.98,46.2,3.4,0.2677,0.3496,0.9995,0.928,0.9222,0.0074,0.1178,0.4222,0.0007,0.0063,0.3539,0.1288,Online TA,TA/TO,8.081
+-1,Complimentary (ADR = 0),City Hotel,1071,0.0135,3.0,1.38,0.0,0.0,1.54,0.1457,0.7787,0.0607,0.67,0.4771,0.3231,0.0392,0.0,0.0,0.1204,0.099,0.0,Complementary,Direct,6.693
+0,Long-stay OTA planners,City Hotel,26560,0.3355,114.0,4.41,106.83,55.62,2.01,0.2668,0.2176,0.0003,0.673,0.9972,0.0014,0.0147,0.0,0.1194,0.1122,0.429,0.2683,Online TA,TA/TO,7.516
+1,OTA short-break bookers,City Hotel,25667,0.3242,59.0,2.01,102.29,61.96,1.8,0.0119,0.9612,0.0004,0.417,1.0,0.017,0.0213,0.0,0.2354,0.2284,0.4567,0.1149,Online TA,TA/TO,6.35
+2,OTA mid-stay couples,City Hotel,13517,0.1708,62.0,2.33,102.46,58.42,1.89,0.6885,0.0,0.0004,0.511,0.9938,0.0061,0.0199,0.0,0.1581,0.2314,0.4127,0.0741,Online TA,TA/TO,6.674
+3,Last-minute direct loyalists,City Hotel,7046,0.089,15.0,2.28,98.07,73.89,1.47,0.2203,0.6046,0.0024,0.267,0.0,0.1492,0.0521,0.0,0.2149,0.2609,0.344,0.0355,Corporate,Corporate,7.519
+4,Premium OTA families,City Hotel,5301,0.067,62.0,3.37,152.36,45.86,3.31,0.2656,0.4101,0.9992,0.983,0.9406,0.0049,0.0573,0.0,0.0004,0.004,0.3496,0.0608,Online TA,TA/TO,8.002
+-1,Complimentary (ADR = 0),Resort Hotel,739,0.0185,10.0,1.58,0.0,0.0,2.23,0.1106,0.7686,0.0609,0.51,0.5494,0.1854,0.0853,1.0,0.0,0.1407,0.111,0.0,Online TA,TA/TO,6.038
+0,Long-stay OTA planners,Resort Hotel,16726,0.4177,122.0,6.77,100.3,51.57,1.96,0.2822,0.0766,0.0,0.718,0.972,0.01,0.0885,1.0,0.044,0.1152,0.3315,0.2837,Online TA,TA/TO,7.616
+1,OTA short-break bookers,Resort Hotel,7667,0.1915,14.0,1.91,84.74,48.5,1.79,0.0212,0.9309,0.0,0.642,1.0,0.0481,0.1692,1.0,0.038,0.1183,0.2346,0.0359,Online TA,TA/TO,6.971
+2,OTA mid-stay couples,Resort Hotel,4065,0.1015,28.0,2.13,84.68,46.71,1.85,0.7078,0.0,0.0002,0.614,0.9941,0.0342,0.1562,1.0,0.0603,0.2032,0.2711,0.0209,Online TA,TA/TO,6.635
+3,Last-minute direct loyalists,Resort Hotel,6976,0.1742,7.0,2.37,71.62,46.82,1.6,0.214,0.5959,0.0016,0.246,0.0001,0.1323,0.1773,1.0,0.0635,0.2911,0.1717,0.0379,Direct,Direct,7.165
+4,Premium OTA families,Resort Hotel,3873,0.0967,67.0,4.8,163.32,46.66,3.53,0.2707,0.2667,0.9997,0.853,0.897,0.0108,0.2006,1.0,0.001,0.0096,0.3599,0.068,Online TA,TA/TO,8.189

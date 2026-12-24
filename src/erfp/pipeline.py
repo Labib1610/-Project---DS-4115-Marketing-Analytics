@@ -425,7 +425,7 @@ def run_segment(figures: bool = True) -> None:
 
     from erfp.segment import (
         cluster_matrix, fit_mask, select_k, fit_segments,
-        assign_segments, rfm_scores, segment_profiles,
+        assign_segments, rfm_scores, segment_profiles, segment_by_hotel,
         stability, segment_vs_market,
     )
     from erfp.rules import (
@@ -478,6 +478,9 @@ def run_segment(figures: bool = True) -> None:
     with timed("4_profiles_stability"):
         profiles = segment_profiles(df_seg)
         save_csv(profiles, tables_dir / "segment_profiles.csv")
+
+        seg_by_hotel = segment_by_hotel(profiles)
+        save_csv(seg_by_hotel, tables_dir / "segment_by_hotel.csv")
 
         stab = stability(X_fit, chosen_k)
         save_csv(stab, tables_dir / "segment_stability.csv")
@@ -613,6 +616,11 @@ def _build_segment_summary(
     overall = profiles[profiles["hotel"] == "All"].copy()
     lines.append(overall.to_markdown(index=False))
     lines.append("")
+    resort = profiles[profiles["hotel"] == "Resort Hotel"].copy()
+    if len(resort):
+        lines.append("**Resort Hotel only:**")
+        lines.append(resort.to_markdown(index=False))
+        lines.append("")
 
     # 5. Quality checks
     lines.append("### 5. Quality Checks")

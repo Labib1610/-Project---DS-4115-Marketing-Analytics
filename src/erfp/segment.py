@@ -288,12 +288,21 @@ def segment_profiles(df_with_segments: pd.DataFrame) -> pd.DataFrame:
             mean_nights = grp["total_nights"].mean()
             mean_adr = grp["adr"].mean()
             mean_guests = grp["total_guests"].mean()
+            # Cluster features: weekend_share and has_agent complete the set
+            # (log_lead_time, log_total_nights, log_adr, total_guests, is_family
+            # and total_of_special_requests are already shown back-transformed).
+            mean_weekend_share = grp["weekend_share"].mean()
             family_share = grp["is_family"].mean()
             mean_requests = grp["total_of_special_requests"].mean()
             agent_share = grp["has_agent"].mean()
             repeat_share = grp["is_repeated_guest"].mean()
             parking_share = (grp["required_car_parking_spaces"] > 0).mean()
             cancel_rate = grp["is_canceled"].mean()
+            resort_share = (grp["hotel"].astype(str) == "Resort Hotel").mean()
+            adr_per_guest = (grp["adr"] / grp["total_guests"]).mean()
+            no_weekend_share = (grp["stays_in_weekend_nights"] == 0).mean()
+            non_refund_share = (grp["deposit_type"].astype(str) == "Non Refund").mean()
+            groups_share = (grp["market_segment"].astype(str) == "Groups").mean()
             seg_revenue = grp.loc[grp["is_canceled"] == 0, "revenue"].sum()
             revenue_share = seg_revenue / total_revenue
             top_market = (grp["market_segment"].value_counts(dropna=True).idxmax()
@@ -311,12 +320,18 @@ def segment_profiles(df_with_segments: pd.DataFrame) -> pd.DataFrame:
                 "median_lead_time": round(median_lead, 1),
                 "mean_nights": round(mean_nights, 2),
                 "mean_adr": round(mean_adr, 2),
+                "adr_per_guest": round(adr_per_guest, 2),
                 "mean_guests": round(mean_guests, 2),
+                "mean_weekend_share": round(mean_weekend_share, 4),
+                "no_weekend_share": round(no_weekend_share, 4),
                 "family_share": round(family_share, 4),
                 "mean_special_requests": round(mean_requests, 3),
                 "agent_share": round(agent_share, 4),
                 "repeat_share": round(repeat_share, 4),
                 "parking_share": round(parking_share, 4),
+                "resort_share": round(resort_share, 4),
+                "non_refund_share": round(non_refund_share, 4),
+                "groups_share": round(groups_share, 4),
                 "cancel_rate": round(cancel_rate, 4),
                 "revenue_share": round(revenue_share, 4),
                 "top_market_segment": str(top_market),
@@ -331,6 +346,13 @@ def segment_profiles(df_with_segments: pd.DataFrame) -> pd.DataFrame:
         hotel_frames.append(_profile(df[df["hotel"] == h], str(h)))
 
     return pd.concat([overall] + hotel_frames, ignore_index=True)
+
+
+def segment_by_hotel(profiles: pd.DataFrame) -> pd.DataFrame:
+    """Return bookings, share and cancel rate for each segment × hotel (excludes 'All')."""
+    cols = ["segment_id", "segment_name", "hotel", "bookings", "share", "cancel_rate"]
+    out = profiles[profiles["hotel"] != "All"][cols].copy()
+    return out.sort_values(["hotel", "segment_id"]).reset_index(drop=True)
 
 
 # ---------------------------------------------------------------------------
