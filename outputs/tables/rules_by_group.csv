@@ -1,0 +1,22 @@
+group_type,group_value,antecedents,consequents,support,confidence,lift
+season,peak,"meal_BB, resort, short_stay",parking,0.0219,0.2787,2.7021
+season,peak,"peak, resort, short_stay",parking,0.0239,0.2693,2.6114
+season,peak,"resort, short_stay",parking,0.0239,0.2693,2.6114
+season,shoulder,"couple, meal_BB, resort, short_stay, shoulder",parking,0.0226,0.3237,3.5373
+season,shoulder,"couple, meal_BB, resort, short_stay",parking,0.0226,0.3237,3.5373
+season,shoulder,"meal_BB, resort, short_stay",parking,0.035,0.2906,3.1752
+segment,0,"long_stay, peak, req_0, resort, weekend_stay",meal_HB,0.0257,0.3565,2.304
+segment,0,"long_stay, peak, req_0, resort",meal_HB,0.0258,0.3534,2.2839
+segment,0,"couple, long_stay, req_0, resort, weekend_stay",meal_HB,0.0433,0.3346,2.1622
+segment,1,"couple, meal_BB, req_1, resort",parking,0.0219,0.2778,2.9854
+segment,1,"city, peak, req_0, room_A, short_stay",meal_HB,0.0361,0.3527,2.9315
+segment,1,"couple, req_1, resort",parking,0.0247,0.2709,2.9109
+segment,2,"req_0, resort, room_A, short_stay, shoulder, weekend_stay",meal_HB,0.0233,0.6546,4.9118
+segment,2,"req_0, resort, room_A, short_stay, shoulder",meal_HB,0.0233,0.6546,4.9118
+segment,2,"req_0, resort, room_A, shoulder, weekend_stay",meal_HB,0.0237,0.5986,4.4914
+segment,3,"couple, meal_BB, resort, shoulder",parking,0.0275,0.3133,2.0311
+segment,3,"couple, resort, shoulder",parking,0.0292,0.2943,1.9081
+segment,3,"meal_BB, resort, shoulder, weekend_stay",parking,0.0214,0.2927,1.8975
+segment,4,"family, long_stay, peak, req_2plus, resort",meal_HB,0.0218,0.4388,2.8704
+segment,4,"long_stay, peak, req_2plus, resort",meal_HB,0.0218,0.4388,2.8704
+segment,4,"long_stay, req_2plus, resort",meal_HB,0.0251,0.3952,2.5855
