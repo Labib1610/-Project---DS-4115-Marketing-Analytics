@@ -377,7 +377,12 @@ def rules_by_group(baskets: pd.DataFrame, segments: pd.DataFrame | None = None) 
 # ---------------------------------------------------------------------------
 
 def propose_packages(upsell: pd.DataFrame) -> pd.DataFrame:
-    """Return top n_packages non-redundant upsell rules as named packages."""
+    """Return one package per distinct added item (best rule by lift for each).
+
+    At most one package per consequent (added item), so no added item is sold
+    twice. Capped at rules.n_packages, which is set to the number of distinct
+    upsell items that have a qualifying rule.
+    """
     cfg = load_config()
     rules_cfg = cfg["rules"]
     n_packages = rules_cfg["n_packages"]
@@ -390,26 +395,17 @@ def propose_packages(upsell: pd.DataFrame) -> pd.DataFrame:
 
     candidates = candidates.sort_values("lift", ascending=False).reset_index(drop=True)
 
-    # Prefer different consequents
+    # One package per distinct consequent: keep the highest-lift rule per item.
     selected = []
     seen_cons: set = set()
     for _, row in candidates.iterrows():
+        cons = row["consequents"]
+        if cons in seen_cons:
+            continue
+        selected.append(row)
+        seen_cons.add(cons)
         if len(selected) >= n_packages:
             break
-        if row["consequents"] not in seen_cons:
-            selected.append(row)
-            seen_cons.add(row["consequents"])
-
-    # Fill with remaining if not enough unique consequents
-    if len(selected) < n_packages:
-        for _, row in candidates.iterrows():
-            if len(selected) >= n_packages:
-                break
-            if not any(
-                s["antecedents"] == row["antecedents"] and s["consequents"] == row["consequents"]
-                for s in selected
-            ):
-                selected.append(row)
 
     rows_out = []
     for row in selected:
@@ -424,6 +420,50 @@ def propose_packages(upsell: pd.DataFrame) -> pd.DataFrame:
             "confidence": round(row["confidence"], 4),
             "lift": round(row["lift"], 4),
         })
+
+    _log.info(
+        "propose_packages: %d packages for distinct items %s",
+        len(rows_out), sorted(seen_cons),
+    )
+    return pd.DataFrame(rows_out)
+
+
+def package_segments(
+    packages: pd.DataFrame, baskets: pd.DataFrame, df_seg: pd.DataFrame
+) -> pd.DataFrame:
+    """Return, per package, the share of each segment's Resort Hotel bookings that
+    match the package target, plus the top_segment (highest-matching segment)."""
+    if len(packages) == 0:
+        return pd.DataFrame()
+
+    keys = df_seg[["booking_id", "segment_id", "segment_name", "hotel"]].copy()
+    keys["hotel"] = keys["hotel"].astype(str)
+    merged = baskets.merge(keys, on="booking_id", how="inner")
+    resort = merged[(merged["hotel"] == "Resort Hotel") & (merged["segment_id"] != -1)]
+
+    seg_order = (
+        resort[["segment_id", "segment_name"]]
+        .drop_duplicates()
+        .sort_values("segment_id")
+    )
+    seg_names = list(seg_order["segment_name"])
+
+    rows_out = []
+    for _, pkg in packages.iterrows():
+        items = [x.strip() for x in str(pkg["target"]).split(",")]
+        match = pd.Series(True, index=resort.index)
+        for item in items:
+            if item in resort.columns:
+                match &= resort[item].astype(bool)
+        resort_match = resort.assign(_match=match.to_numpy())
+        shares = (
+            resort_match.groupby("segment_name", observed=True)["_match"].mean()
+        )
+        row = {"package_name": pkg["package_name"], "adds": pkg["adds"]}
+        for name in seg_names:
+            row[name] = round(float(shares.get(name, 0.0)), 4)
+        row["top_segment"] = max(seg_names, key=lambda n: shares.get(n, 0.0))
+        rows_out.append(row)
 
     return pd.DataFrame(rows_out)
 

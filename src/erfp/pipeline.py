@@ -431,6 +431,7 @@ def run_segment(figures: bool = True) -> None:
     from erfp.rules import (
         build_baskets, support_sweep, mine_rules,
         general_rules, upsell_rules, rules_by_group, propose_packages,
+        package_segments,
     )
     from erfp.viz import make_segment_figures
 
@@ -520,6 +521,9 @@ def run_segment(figures: bool = True) -> None:
         packages = propose_packages(upsell)
         save_csv(packages, tables_dir / "packages.csv", index=False)
 
+        pkg_segs = package_segments(packages, baskets, df_seg)
+        save_csv(pkg_segs, tables_dir / "package_segments.csv", index=False)
+
     # --- Step 6: Figures ---
     fig_paths: list = []
     if figures:
@@ -548,7 +552,7 @@ def run_segment(figures: bool = True) -> None:
         md = _build_segment_summary(
             df, df_seg, X_fit, mask, k_sel, chosen_k, model,
             profiles, stab, svm, rfm_summary,
-            sweep, gen, upsell, packages, fig_paths,
+            sweep, gen, upsell, packages, pkg_segs, fig_paths,
         )
         write_summary_section("segment", md)
 
@@ -559,7 +563,7 @@ def run_segment(figures: bool = True) -> None:
 def _build_segment_summary(
     df, df_seg, X_fit, mask, k_sel, chosen_k, model,
     profiles, stab, svm, rfm_summary,
-    sweep, gen, upsell, packages, fig_paths,
+    sweep, gen, upsell, packages, pkg_segs, fig_paths,
 ) -> str:
     import platform
     import sklearn
@@ -676,9 +680,27 @@ def _build_segment_summary(
 
     # 8. Packages
     lines.append("### 8. Packages")
+    upsell_items = cfg["rules"]["upsell_items"]
+    found_items = sorted(set(upsell["consequents"])) if len(upsell) else []
+    missing_items = [i for i in upsell_items if i not in found_items]
+    lines.append(
+        f"- Distinct upsell items with a qualifying rule: {len(found_items)} "
+        f"({', '.join(found_items)}). One package per added item."
+    )
+    if missing_items:
+        lines.append(
+            f"- No upsell rule met the confidence/lift thresholds for: "
+            f"{', '.join(missing_items)} (too rare to form a reliable rule)."
+        )
     if len(packages):
+        lines.append("")
         lines.append(packages.to_markdown(index=False))
     lines.append("")
+    if len(pkg_segs):
+        lines.append("**Package target match — share of each segment's Resort "
+                     "Hotel bookings matching the target:**")
+        lines.append(pkg_segs.to_markdown(index=False))
+        lines.append("")
 
     # 9. Hand-off
     lines.append("### 9. Hand-off")

@@ -154,21 +154,21 @@ None
 <!-- /stage:prepare -->
 
 <!-- stage:segment -->
-## Segment Stage — 2026-12-24T18:42:04+00:00  git 70922f9
+## Segment Stage — 2026-12-24T18:45:18+00:00  git 426d374
 
 ### 1. Run Info
-- UTC: 2026-12-24T18:42:04+00:00
-- Git: 70922f9
+- UTC: 2026-12-24T18:45:18+00:00
+- Git: 426d374
 - Python: 3.12.3
 - pandas 3.1.2 · sklearn 1.10.0 · mlxtend 0.25.0
 
 **Timing:**
 - 1_load_cluster: 0.05 s
-- 2_k_selection: 10.38 s
-- 3_fit_assign_rfm: 0.22 s
-- 4_profiles_stability: 1.87 s
-- 5_rules: 16.54 s
-- **Total**: 29.07 s
+- 2_k_selection: 10.93 s
+- 3_fit_assign_rfm: 0.24 s
+- 4_profiles_stability: 1.97 s
+- 5_rules: 16.63 s
+- **Total**: 29.82 s
 
 ### 2. Fit Data
 - Train rows (arrival ≤ 2016-12-31): 78,589
@@ -247,7 +247,7 @@ None
 ### 7. Association Rules
 |   min_support |   n_itemsets_apriori |   n_itemsets_fpgrowth |   n_rules |   time_apriori_s |   time_fpgrowth_s | apriori_eq_fpgrowth   |
 |--------------:|---------------------:|----------------------:|----------:|-----------------:|------------------:|:----------------------|
-|          0.02 |                 2275 |                  2275 |     39914 |             0.55 |              0.27 | True                  |
+|          0.02 |                 2275 |                  2275 |     39914 |             0.57 |              0.28 | True                  |
 |          0.05 |                  819 |                   819 |      8674 |             0.18 |              0.21 | True                  |
 |          0.1  |                  297 |                   297 |      1814 |             0.06 |              0.19 | True                  |
 
@@ -269,12 +269,21 @@ None
 | meal_BB, peak, resort       | parking       | 0.0214551 |     0.210194 | 2.11496 |
 
 ### 8. Packages
-| package_name                        | target                      | adds      |   support |   confidence |   lift |
-|:------------------------------------|:----------------------------|:----------|----------:|-------------:|-------:|
-| Long-stay Peak Resort + Half board  | long_stay, peak, resort     | meal_HB   |    0.0242 |       0.3283 | 2.5977 |
-| B&B Resort Short-stay + Parking     | meal_BB, resort, short_stay | parking   |    0.0319 |       0.2464 | 2.4792 |
-| Family + High requests              | family                      | req_2plus |    0.0271 |       0.3343 | 2.0034 |
-| Long-stay Req 0 Resort + Half board | long_stay, req_0, resort    | meal_HB   |    0.0211 |       0.3174 | 2.5118 |
+- Distinct upsell items with a qualifying rule: 3 (meal_HB, parking, req_2plus). One package per added item.
+- No upsell rule met the confidence/lift thresholds for: meal_FB (too rare to form a reliable rule).
+
+| package_name                       | target                      | adds      |   support |   confidence |   lift |
+|:-----------------------------------|:----------------------------|:----------|----------:|-------------:|-------:|
+| Long-stay Peak Resort + Half board | long_stay, peak, resort     | meal_HB   |    0.0242 |       0.3283 | 2.5977 |
+| B&B Resort Short-stay + Parking    | meal_BB, resort, short_stay | parking   |    0.0319 |       0.2464 | 2.4792 |
+| Family + High requests             | family                      | req_2plus |    0.0271 |       0.3343 | 2.0034 |
+
+**Package target match — share of each segment's Resort Hotel bookings matching the target:**
+| package_name                       | adds      |   Early-planning long stays (agent-booked) |   Weekday short stays (agent-booked) |   Weekend breaks (agent-booked) |   Last-minute direct & corporate |   Family holidays | top_segment                              |
+|:-----------------------------------|:----------|-------------------------------------------:|-------------------------------------:|--------------------------------:|---------------------------------:|------------------:|:-----------------------------------------|
+| Long-stay Peak Resort + Half board | meal_HB   |                                     0.4065 |                               0.0017 |                          0.0017 |                           0.0197 |            0.3199 | Early-planning long stays (agent-booked) |
+| B&B Resort Short-stay + Parking    | parking   |                                     0.0003 |                               0.6525 |                          0.5349 |                           0.6054 |            0.2368 | Weekday short stays (agent-booked)       |
+| Family + High requests             | req_2plus |                                     0      |                               0      |                          0.0003 |                           0.0017 |            1      | Family holidays                          |
 
 ### 9. Hand-off
 - `segments.parquet`: booking_id, segment_id, segment_name, R, F, M, rfm_code, rfm_total, rfm_tier
