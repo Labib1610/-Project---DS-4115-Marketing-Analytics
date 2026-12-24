@@ -1,0 +1,7 @@
+rfm_tier,hotel,bookings,cancel_rate,mean_revenue
+high,City Hotel,6875,0.2588,589.61
+high,Resort Hotel,3754,0.1966,748.53
+low,City Hotel,29019,0.5535,192.68
+low,Resort Hotel,9973,0.3754,169.08
+mid,City Hotel,43268,0.3522,361.01
+mid,Resort Hotel,26319,0.2522,491.95
