@@ -47,22 +47,28 @@ This is the only instruction file for this repository. Part A holds the standing
 │   ├── occupancy.py
 │   ├── kpis.py
 │   ├── viz.py
+│   ├── segment.py       # RFM scoring, clustering, profiles, stability
+│   ├── rules.py         # booking baskets, Apriori / FP-Growth, package rules
 │   └── pipeline.py
 ├── notebooks/
-│   └── 01_data_kpis_eda.ipynb
+│   ├── 01_data_kpis_eda.ipynb
+│   └── 02_segments_and_packages.ipynb
 ├── tests/
-│   └── test_prepare.py
+│   ├── test_prepare.py
+│   └── test_segment.py
 ├── data/
 │   ├── raw/             hotel_bookings.csv (ignored), MANIFEST.json, .gitkeep
-│   └── processed/       bookings_clean.parquet, occupancy_nightly.parquet (ignored), .gitkeep
+│   └── processed/       bookings_clean.parquet, occupancy_nightly.parquet, segments.parquet (ignored), .gitkeep
 ├── outputs/
-│   ├── tables/          audit_raw.csv, cleaning_log.csv, cancel_rates.csv, outliers.csv,
-│   │                    feature_sets.csv, split_sizes.csv
-│   ├── figures/         eda_01_… to eda_13_… (.png)
+│   ├── tables/          prepare: audit_raw, cleaning_log, cancel_rates, outliers, feature_sets, split_sizes
+│   │                    segment: seg_k_selection, segment_profiles, segment_stability, segment_vs_market,
+│   │                             rfm_summary, rules_sweep, rules_general, rules_upsell, rules_by_group, packages
+│   ├── figures/         eda_01…eda_13, sheets_*, seg_01…seg_06, rules_01…rules_03 (.png)
 │   ├── sheets/          kpi_monthly.csv, occupancy_monthly.csv, channel_assumptions.csv,
 │   │                    capacity.csv, kpi_check.csv
 │   └── summary.md
-└── sheets/              .gitkeep (the user later adds the exported Google Sheets .xlsx)
+├── outputs/models/      segmenter.joblib (ignored; re-created by the pipeline)
+└── sheets/              kpis.xlsx (exported Google Sheets workbook)
 ```
 
 ## Commands
@@ -71,9 +77,15 @@ This is the only instruction file for this repository. Part A holds the standing
 source .venv/bin/activate
 pip install -r requirements.txt && pip install -e .
 python -m erfp prepare [--force-download] [--no-figures]
+python -m erfp segment [--no-figures]
 pytest
-jupyter nbconvert --to notebook --execute --inplace notebooks/01_data_kpis_eda.ipynb
+jupyter nbconvert --to notebook --execute --inplace notebooks/<notebook>.ipynb
 ```
+
+## Completed stages
+
+- `prepare` (data preparation, KPIs, EDA): done and verified — 119,208 clean rows; capacity 184 / 224; Google Sheets KPI check all OK. Do not change its outputs unless Part B asks.
+- `segment` (guest segmentation and package rules): done — k = 5 (mean seed ARI 0.998); five named segments; 4 packages; Apriori = FP-Growth confirmed; `segments.parquet` 119,208 rows. Do not change its outputs unless Part B asks.
 
 ## Data facts (verified on the raw file)
 
@@ -86,228 +98,204 @@ jupyter nbconvert --to notebook --execute --inplace notebooks/01_data_kpis_eda.i
 
 ---
 
-# Part B — Current task: data preparation, KPIs and EDA (stage `prepare`)
 
-When finished, reply with the report in B10.
+# Part B — Current task: guest segmentation and package rules (stage `segment`)
+
+When finished, reply with the report in B11.
 
 ## B1. Goal
 
-Turn the raw CSV into:
+Answer two business questions with the Week 3 and Week 4 techniques:
 
-1. one trusted analysis table (`data/processed/bookings_clean.parquet`) with engineered features;
-2. a nightly occupancy table and a capacity estimate per hotel;
-3. KPI tables, including CSVs for Google Sheets and a Python answer key for the Sheets KPIs;
-4. 13 EDA figures and supporting tables;
-5. the feature sets, preprocessor builder and time split that the cancellation model will use;
-6. tests, a narrative notebook and the `prepare` section of `outputs/summary.md`.
+1. **Who are our guests?** Group bookings by behaviour (adapted RFM scoring + K-Means), check the groups are stable and meaningful, and describe each group in plain words. Every booking gets a segment label that later stages reuse (cancellation model feature, matching variable in the deposit study, elasticity by segment).
+2. **Which extras go together?** Treat each stayed booking as a basket of choices and mine association rules (Apriori and FP-Growth) to propose 3–4 sellable packages.
 
-Everything runs with `python -m erfp prepare`.
+Everything runs with `python -m erfp segment`, which reads `data/processed/bookings_clean.parquet` from the `prepare` stage.
 
 ## B2. Setup
 
-```bash
-source .venv/bin/activate
-python --version                  # must be >= 3.10; report it
-pip install --upgrade pip
-pip install -r requirements.txt
-pip install -e .
-```
+1. Append to `requirements.txt`, then install:
 
-Create `data/raw/.gitkeep`, `data/processed/.gitkeep`, `sheets/.gitkeep`. Commit: `prepare: scaffold repository`.
+   ```
+   # ---- segmentation and package rules ----
+   mlxtend>=0.23
+   networkx>=3.2
+   ```
+2. Append this block to `config.yaml` exactly (values are decisions already made; code reads them from here):
 
-## B3. Modules (`src/erfp/`) — required public API
+   ```yaml
+   segmentation:
+     # Behavioural features used for clustering (computed in segment.py).
+     cluster_features: [log_lead_time, log_total_nights, weekend_share, log_adr,
+                        total_guests, is_family, total_of_special_requests, has_agent]
+     # Rare yes/no features distort K-Means on standardised data; they are used
+     # only to describe segments, not to form them.
+     profile_only: [is_repeated_guest, required_car_parking_spaces, is_canceled,
+                    hotel, market_segment, distribution_channel, deposit_type]
+     fit_on: train                 # arrival_date <= splits.train_end
+     exclude_duplicates: true      # fit on de-duplicated rows so group bookings do not dominate
+     exclude_complimentary: true   # ADR = 0 stays get their own label, not a cluster
+     k_range: [2, 10]
+     min_segment_share: 0.05       # every chosen segment must hold >= 5% of fit rows
+     n_init: 10
+     silhouette_sample: 15000
+     stability_seeds: [0, 1, 2, 3, 4]
+     agglomerative_sample: 10000
+     chosen_k: null                # set after reviewing k selection (B4.4)
+     names: {}                     # segment_id -> plain name, set after reviewing profiles (B4.6)
+   rfm:
+     # R: shorter lead time = higher score (more committed); F: prior completed stays;
+     # M: booking value (adr x total_nights). Quantile cut-points fitted on the train period.
+     r_bins: 5
+     m_bins: 5
+     f_edges: [0, 1, 2]            # 0 -> 1, 1 -> 2, >= 2 -> 3
+     tiers: {low: [3, 6], mid: [7, 9], high: [10, 13]}
+   rules:
+     basket_source: stayed         # non-cancelled bookings only
+     min_support_sweep: [0.02, 0.05, 0.10]
+     min_support: 0.02             # used for the final rule set
+     general: {min_confidence: 0.4, min_lift: 1.2}
+     # Extras are rare (parking ~10%, half board ~13%), so upsell rules need a lower
+     # confidence floor and a higher lift floor.
+     upsell: {min_confidence: 0.2, min_lift: 1.5}
+     upsell_items: [parking, meal_HB, meal_FB, req_2plus]
+     max_antecedent_len: 3
+     n_packages: 4
+   ```
+3. Small change to the `prepare` stage: add a stable integer `booking_id` (0…n−1 in clean-table order, assigned right after cleaning) to `bookings_clean.parquet`, rerun `python -m erfp prepare`, and confirm every number in its summary section is unchanged and its tests still pass.
 
-### `config.py`
-- `ROOT: Path` — repo root (walk up to the folder containing `pyproject.toml`).
-- `load_config() -> dict` — reads `config.yaml` once (`functools.lru_cache`).
-- `resolve(rel: str) -> Path` — absolute path under `ROOT`.
-- `out_dir(kind: str) -> Path` — `kind` in `processed | tables | figures | sheets | models`; creates the folder.
-- I/O helpers `save_csv(df, path, index=False)`, `save_parquet(df, path)`, `read_parquet(path)`, `save_json(obj, path)`: create parent folders, log path and row count.
-- `get_logger(name) -> logging.Logger` — one format, set once: `%(asctime)s | %(levelname)s | %(name)s | %(message)s`, INFO.
-- `timed(step: str)` — context manager logging the duration and storing it in `TIMINGS: dict[str, float]`.
+Commit: `segment: add config, dependencies and booking_id`.
 
-### `data.py`
-- `sha256(path) -> str`.
-- `download_raw(force: bool = False) -> Path` — skip if `data.raw_file` exists with the expected SHA-256. Otherwise download `data.url` with `requests` (timeout 60 s, stream to a temp file, then move). On failure, try `kaggle datasets download -d <data.kaggle_dataset> -p data/raw --unzip` via `subprocess` only if the `kaggle` command and `~/.kaggle/kaggle.json` exist. If both fail, raise a clear error telling the user to download `hotel_bookings.csv` from Kaggle into `data/raw/`. Write `data/raw/MANIFEST.json`: source, URL, SHA-256, rows, columns, UTC time, `sha_matches_config`. If the SHA differs but shape and columns are correct, warn and continue.
-- `load_raw() -> pd.DataFrame` — `pd.read_csv` with default NA handling.
-- `validate_raw(df) -> dict` — shape = `expected_rows × expected_cols`, the 32 expected column names in order, hotel counts (Resort 40,060; City 79,330); raise `ValueError` on shape/column failure; return check results.
-- `audit_table(df) -> pd.DataFrame` — per column: `column, dtype, n_missing, pct_missing, n_unique, min, max, example`.
+## B3. Item groups (used by `rules.py`)
 
-### `clean.py`
-`clean(df) -> tuple[pd.DataFrame, pd.DataFrame]` → `(clean_df, cleaning_log)`. Rules **in this order**, each adding a log row `step, rule, rows_before, rows_after, rows_dropped, values_changed, note`:
+Items within a group are **mutually exclusive**, so no rule can be trivially true (e.g. "2+ requests → any request").
 
-| Step | Rule | Expected effect |
-| --- | --- | --- |
-| 0 | `flag_duplicates`: `is_duplicate_row = df.duplicated(keep="first")` on raw columns, before any change | 31,994 flagged |
-| 1 | `parse_dates`: `arrival_month` (1–12), `arrival_date`, `booking_date = arrival_date − lead_time days`, `reservation_status_date` to datetime | — |
-| 2 | `fill_children`: missing → 0, int | 4 changed |
-| 3 | `agent_company_none`: missing → `cleaning.none_label`; others → integer ID as string (`"9"`) | 16,340 / 112,593 changed |
-| 4 | `country_unknown`: missing → `cleaning.unknown_country` | 488 changed |
-| 5 | `meal_map`: `cleaning.meal_map` (`Undefined` → `SC`) | 1,169 changed |
-| 6 | `drop_zero_guests`: adults + children + babies = 0 | 180 dropped |
-| 7 | `drop_adr_out_of_range`: `adr < adr_min` or `adr > adr_max` | 2 dropped |
-| 8 | `dtypes`: strings → `category`; flags and counts → int | — |
+| Group | Items |
+| --- | --- |
+| meal | `meal_BB`, `meal_HB`, `meal_FB`, `meal_SC` |
+| parking | `parking` (required_car_parking_spaces > 0) |
+| requests | `req_0`, `req_1`, `req_2plus` |
+| stay length | `short_stay` (1–2 nights), `medium_stay` (3–4), `long_stay` (5+) |
+| weekend | `weekend_stay` (any weekend night) |
+| party | `solo` (1 adult, no children), `couple` (2 adults, no children), `family` (children or babies > 0), `group_adults` (3+ adults, no children) |
+| season | `peak`, `shoulder`, `off` (from `engineered.seasons`) |
+| hotel | `resort`, `city` |
+| room | `room_A`, `room_D`, `room_E`, `room_other` |
 
-Result: **119,208 rows** (Resort 40,046; City 79,162). Leakage columns stay in the clean table for descriptive KPIs (e.g. no-shows) but never become features.
+Rules whose antecedent and consequent share an item group are dropped. Zero-night (day-use) bookings are excluded from baskets.
 
-### `features.py`
-- `add_features(df) -> pd.DataFrame` — vectorised: `total_nights`, `total_guests`, `weekend_share` (0 if no nights); `revenue = adr × total_nights`, `revenue_realized`, `revenue_lost`; `is_family`, `has_agent`, `has_company`; `prior_cancel_rate` (previous cancellations ÷ (previous cancellations + previous completed), 0 if no history) and `has_history`; `season` (`engineered.seasons`); `lead_bucket` (ordered categorical from `engineered.lead_bins/lead_labels`); `month_sin`, `month_cos`; `year`, `year_month` (`YYYY-MM` of arrival), `arrival_week_start` (Monday); flags `is_complimentary` (adr = 0), `is_day_use` (total_nights = 0).
-- `feature_sets() -> dict` — `{"core": …, "full": …}` with `numeric`, `categorical`, `high_cardinality` from `config.features`; `core` drops `core_exclude`. Calls `assert_no_leakage`.
-- `assert_no_leakage(columns) -> None` — raises if a leakage column or the target is present.
-- `build_preprocessor(feature_set="core", model_kind="tree") -> ColumnTransformer` with `set_output(transform="pandas")`: `linear` = `log1p` (`FunctionTransformer`) on `features.log1p` then `StandardScaler` on all numeric; `tree` = numeric passthrough; categorical `OneHotEncoder(handle_unknown="ignore", sparse_output=False)`; each high-cardinality column its own `OneHotEncoder(max_categories=k, handle_unknown="infrequent_if_exist", sparse_output=False)`. Returned unfitted.
-- `time_split(df) -> dict[str, pd.Series]` — boolean masks `train`, `valid`, `test` on `arrival_date` from `splits`.
+## B4. `src/erfp/segment.py` — required public API
 
-### `occupancy.py`
-- `expand_nights(df, stayed_only: bool) -> pd.DataFrame` — one row per booking-night (`hotel, date, adr, is_canceled`), fully vectorised (`np.repeat` of the index by `total_nights`; offsets `np.arange(n) - np.repeat(starts, total_nights)`); zero-night bookings give no rows.
-- `nightly_occupancy(df) -> pd.DataFrame` — per `hotel, date` within `occupancy.window_start…window_end`, every date present (fill 0): `rooms_booked`, `rooms_stayed`, `revenue_stayed`.
-- `estimate_capacity(occ) -> pd.DataFrame` — `hotel, est_rooms` (`capacity_quantile` of `rooms_stayed`, rounded int), `quantile`, `max_rooms`. Expected ≈ 184 (Resort), ≈ 224 (City).
-- `monthly_occupancy(occ) -> pd.DataFrame` — Sheets format (B4).
+1. `cluster_matrix(df) -> pd.DataFrame` — builds `segmentation.cluster_features`: `log_lead_time = log1p(lead_time)`, `log_total_nights = log1p(total_nights)`, `log_adr = log1p(adr)`, others as in the clean table. No target or leakage column may appear (call `assert_no_leakage`).
+2. `fit_mask(df) -> pd.Series` — rows used for fitting: train period, and (per config) not `is_duplicate_row`, not `is_complimentary`.
+3. `select_k(X_fit) -> pd.DataFrame` — for each k in `k_range`: inertia, silhouette (on a `silhouette_sample` random sample, seed from config), Davies–Bouldin, smallest segment share, `all_segments_ge_min` (bool). Fits `StandardScaler` then `KMeans(n_init, random_state=seed)`.
+4. **Choosing k (you, Claude Code, do this once):** run `select_k`, then choose k among values where `all_segments_ge_min` is true, balancing the elbow, a high silhouette, a low Davies–Bouldin index and interpretability (prefer 4–5 if they qualify and are interpretable). Write the value into `config.yaml` (`segmentation.chosen_k`) and record the reasoning in the summary's "Deviations and notes". A preliminary run on this data (≈54,300 fit rows) gave modest silhouettes (≈0.18–0.37) and every k from 2 to 7 meeting the 5% rule; k = 2 scores best on silhouette but is too coarse to act on (it mostly splits families from everyone else), while k = 5 has a local Davies–Bouldin dip and interpretable groups. Treat this only as a guide.
+5. `fit_segments(df) -> dict` — fits scaler + K-Means with `chosen_k` on the fit rows; **relabels clusters by descending size** (segment 0 = largest) so ids are stable; returns `{"scaler", "kmeans", "features", "k", "n_fit_rows", "fit_max_arrival"}`; saved to `outputs/models/segmenter.joblib`.
+6. `assign_segments(df, model) -> pd.DataFrame` — `booking_id, segment_id, segment_name` for **every** booking; complimentary bookings get `segment_id = -1`, name "Complimentary (ADR = 0)". Names come from `segmentation.names`; if a name is missing use `"Segment {id}"`. **Naming (you do this once):** after the first run, read `segment_profiles.csv`, give each segment a short plain name grounded in its numbers (e.g. "Last-minute direct couples"), write them to `segmentation.names`, rerun.
+7. `rfm_scores(df) -> pd.DataFrame` — `booking_id, R, F, M, rfm_code` ("R-F-M"), `rfm_total`, `rfm_tier`; quantile cut-points for R and M fitted on train-period rows and applied to all; R reversed (shortest lead time = 5).
+8. `segment_profiles(df_with_segments) -> pd.DataFrame` — per segment (and per segment × hotel): bookings, share, median lead time, mean nights, mean ADR, mean guests, family share, mean special requests, agent share, repeat-guest share, parking share, cancellation rate, revenue share, top market segment, top distribution channel, mean `rfm_total`.
+9. `stability(X_fit, k) -> pd.DataFrame` — Adjusted Rand Index between the seed-42 labels and each seed in `stability_seeds`; plus ARI between K-Means and `AgglomerativeClustering(linkage="ward")` on an `agglomerative_sample` subsample.
+10. `segment_vs_market(df_with_segments) -> pd.DataFrame` — cross-tab of segment × `market_segment`, row-normalised.
 
-### `kpis.py`
-- `monthly_kpis(df)`, `channel_assumptions()`, `kpi_check(kpi_monthly, occ_monthly, channel_assumptions, capacity)` — formats in B4.
-- `cancel_rate_table(df)` — long format `dimension, level, hotel, bookings, cancellations, cancel_rate` for `lead_bucket, deposit_type, market_segment, distribution_channel, customer_type, season, is_repeated_guest, meal`, and `country` (15 countries with most bookings); `hotel` = each hotel and `All`.
-- `outlier_table(df)` — for `adr, lead_time, total_nights, total_guests, days_in_waiting_list`: `variable, q1, q3, iqr, lower, upper, n_below, n_above, n_abs_z_gt_3, max`.
-- `export_sheets(...) -> list[Path]` — writes the five CSVs of B4.
+Save `data/processed/segments.parquet` with `booking_id, segment_id, segment_name, R, F, M, rfm_code, rfm_total, rfm_tier`.
 
-### `viz.py`
-- `HOTEL_COLORS = {"Resort Hotel": "#2a9d8f", "City Hotel": "#e76f51"}`, `set_style()`, `savefig(fig, name) -> Path` (150 dpi, tight, closes figure).
-- One function per figure in B5, each returning a `Figure`; `make_eda_figures(...) -> list[Path]`. `Agg` backend.
+## B5. `src/erfp/rules.py` — required public API
 
-### `pipeline.py` and `__main__.py`
-- `pipeline.py`: a `STAGES` dict mapping stage name → function; `run_prepare(force_download: bool, figures: bool)`; `write_summary_section(stage: str, markdown: str)` (marker replacement as in rule 9); `main(argv=None)` with `argparse` subcommands (only `prepare` now; later stages add theirs).
-- `__main__.py`: calls `pipeline.main()`.
+1. `build_baskets(df) -> pd.DataFrame` — boolean item matrix from B3 for stayed, non-day-use bookings; also returns item → group mapping.
+2. `support_sweep(baskets) -> pd.DataFrame` — for each `min_support_sweep` value: number of frequent itemsets by Apriori and by FP-Growth (must be equal), number of general rules, runtime of each algorithm.
+3. `mine_rules(baskets, min_support) -> pd.DataFrame` — Apriori itemsets (antecedent length ≤ `max_antecedent_len`) → `association_rules`; adds `antecedent_groups`, `consequent_group`; drops rules sharing an item group; columns: antecedents (as readable strings), consequents, support, confidence, lift, leverage, conviction.
+4. `general_rules(rules)` and `upsell_rules(rules)` — filters from `rules.general` and `rules.upsell` (upsell = single consequent in `upsell_items`). **Remove redundant rules:** drop a rule when a rule with the same consequent and a subset antecedent has lift within 5% of it.
+5. `rules_by_group(baskets) -> pd.DataFrame` — top 3 non-redundant upsell rules (by lift) within each season (`peak`, `shoulder`, `off`) and within each segment (join on booking_id).
+6. `propose_packages(upsell) -> pd.DataFrame` — the top `n_packages` non-redundant upsell rules with support ≥ `min_support`, preferring different consequents; columns: `package_name` (generated from items, e.g. "Peak long-stay resort + Half board"), `target` (antecedent in words), `adds` (consequent), support, confidence, lift, `bookings_matching` (count).
 
-## B4. Google Sheets exports — exact formats
+A preliminary run found ≈2,250 frequent itemsets at 2% support and upsell rules such as long peak-season resort stays → half board (lift ≈ 2.6) and short resort stays → parking (lift ≈ 2.3); treat as a guide only.
 
-Comma separator, `.` decimal, header row, no index, money 2 decimals, rates 6 decimals; in `kpi_check.csv` every value is rounded to 6 decimals (`est_rooms` stays an integer). **Column order must be exactly as listed** (the user's Sheets steps use column letters).
+## B6. Figures (`outputs/figures/`)
 
-**`outputs/sheets/kpi_monthly.csv`** — hotel × arrival month × market segment, sorted by hotel, year_month, market_segment:
-
-A `hotel` · B `year` (arrival) · C `year_month` · D `market_segment` · E `bookings` · F `cancellations` (sum of `is_canceled`, includes no-shows) · G `room_nights_booked` · H `room_nights_lost` · I `revenue_booked` · J `revenue_realized` · K `revenue_lost` · L `lead_time_sum` · M `repeat_guests`
-
-**`outputs/sheets/occupancy_monthly.csv`** — hotel × stay month, window only:
-
-A `hotel` · B `year` (stay) · C `year_month` · D `rooms_sold` (Σ rooms_stayed) · E `room_revenue` (Σ revenue_stayed) · F `days_in_window`
-
-**`outputs/sheets/channel_assumptions.csv`** — A `market_segment` · B `commission_rate`
-
-**`outputs/sheets/capacity.csv`** — A `hotel` · B `est_rooms` · C `quantile` · D `max_rooms`
-
-**`outputs/sheets/kpi_check.csv`** — A `kpi` · B `Resort Hotel` · C `City Hotel`; exactly these 17 rows in this order, for `kpi.check_year` (booking KPIs by **arrival** year, occupancy KPIs by **stay** dates):
-
-| # | kpi | Formula per hotel |
-| --- | --- | --- |
-| 1 | Bookings | Σ bookings |
-| 2 | Cancellations | Σ cancellations |
-| 3 | Cancellation rate | 2 ÷ 1 |
-| 4 | Room-nights lost | Σ room_nights_lost |
-| 5 | Revenue lost | Σ revenue_lost |
-| 6 | Revenue realized | Σ revenue_realized |
-| 7 | Room-nights realized | Σ room_nights_booked − 4 |
-| 8 | ADR realized | 6 ÷ 7 |
-| 9 | Avg lead time (days) | Σ lead_time_sum ÷ 1 |
-| 10 | Direct share | Σ bookings with market_segment = "Direct" ÷ 1 |
-| 11 | Repeat-guest rate | Σ repeat_guests ÷ 1 |
-| 12 | Net revenue after commission | Σ revenue_realized × (1 − commission_rate of its segment) |
-| 13 | Est. rooms (capacity) | est_rooms |
-| 14 | Room-nights sold (stay dates) | Σ rooms_sold over the year |
-| 15 | Available room-nights | 13 × Σ days_in_window over the year |
-| 16 | Occupancy | 14 ÷ 15 |
-| 17 | RevPAR | Σ room_revenue over the year ÷ 15 |
-
-Compute `kpi_check` **from the four exported tables after rounding**, so it reproduces the Sheets formulas exactly.
-
-Sanity values from a preliminary run (2016): Resort 18,564 bookings, 4,928 cancellations (26.5%), ADR realized ≈ 89.15, direct share ≈ 15.9%; City 38,058 bookings, 15,395 cancellations (40.5%), ADR realized ≈ 104.79, direct share ≈ 7.1%. `kpi_monthly.csv` ≈ 328 rows.
-
-## B5. EDA figures (`outputs/figures/`)
-
-Clear title, labelled axes with units, hotel colours, `n=` or value labels where useful.
+Same style rules as before (titles, units, hotel colours where hotels appear, 150 dpi).
 
 | File | Content |
 | --- | --- |
-| `eda_01_bookings_by_month.png` | Per hotel (2 panels): monthly bookings, stays, cancellations by arrival month |
-| `eda_02_cancel_rate_by_lead_bucket.png` | Cancellation rate by lead-time bucket, grouped by hotel |
-| `eda_03_cancel_rate_by_deposit_type.png` | By deposit type with `n=`; subtitle "Raw comparison — confounded; tested causally later" |
-| `eda_04_cancel_rate_by_market_segment.png` | By market segment, sorted by bookings, with `n=` |
-| `eda_05_cancel_rate_by_customer_type.png` | By customer type |
-| `eda_06_adr_by_month.png` | ADR box plots by arrival month, hue = hotel, excluding ADR = 0 |
-| `eda_07_adr_by_room_type.png` | ADR box plots by reserved room type, hue = hotel |
-| `eda_08_booking_funnel.png` | Per hotel: booked → not cancelled → checked out, with Canceled vs No-Show split |
-| `eda_09_correlation_heatmap.png` | Pearson correlation of numeric features + `is_canceled`, lower triangle, annotated |
-| `eda_10_cancel_rate_top_countries.png` | Top 15 countries by bookings; subtitle: country is recorded less reliably for cancelled bookings |
-| `eda_11_nightly_occupancy.png` | Per hotel: 7-day rolling rooms booked vs stayed per night, line at `est_rooms` |
-| `eda_12_outlier_boxplots.png` | Box plots of ADR, lead time, total nights, total guests |
-| `eda_13_revenue_realized_vs_lost.png` | Per hotel: monthly revenue realized vs lost (stacked bars) by arrival month |
+| `seg_01_k_selection.png` | Three panels vs k: inertia (elbow), silhouette, Davies–Bouldin; chosen k marked; k failing the 5% rule shown hollow |
+| `seg_02_pca_clusters.png` | PCA (2 components) scatter of a 10,000-row fit sample coloured by segment, with explained-variance % in axis labels |
+| `seg_03_segment_profiles.png` | Heatmap: segments × profile features, coloured by standardised mean, annotated with raw means |
+| `seg_04_segment_value.png` | Per segment: share of bookings, cancellation rate, share of revenue (grouped bars), split by hotel |
+| `seg_05_segments_vs_market.png` | Heatmap of the row-normalised segment × market_segment cross-tab |
+| `seg_06_rfm_tiers.png` | Bookings and cancellation rate by RFM tier, by hotel |
+| `rules_01_support_sweep.png` | Itemsets and rules vs min support; Apriori vs FP-Growth runtime |
+| `rules_02_rule_scatter.png` | Support vs confidence for all rules, colour = lift; upsell rules highlighted, top 5 labelled |
+| `rules_03_package_network.png` | Network (networkx) of the top 15 upsell rules: item nodes, arrows antecedent → consequent, width = lift |
 
-## B6. Tables (`outputs/tables/`)
+## B7. Tables (`outputs/tables/`)
 
-`audit_raw.csv`, `cleaning_log.csv`, `cancel_rates.csv`, `outliers.csv`, `feature_sets.csv` (`feature, kind, in_core, in_full, is_late`), `split_sizes.csv` (`split, hotel, rows, cancel_rate, first_arrival, last_arrival`; hotel includes `All`).
+`seg_k_selection.csv`, `segment_profiles.csv` (overall and by hotel), `segment_stability.csv`, `segment_vs_market.csv`, `rfm_summary.csv` (by tier and hotel: bookings, cancellation rate, mean revenue), `rules_sweep.csv`, `rules_general.csv` (top 50 by lift), `rules_upsell.csv` (all non-redundant), `rules_by_group.csv`, `packages.csv`.
 
-## B7. The `prepare` stage
+## B8. The `segment` stage
 
-`python -m erfp prepare [--force-download] [--no-figures]`, each step in `timed(...)` with row counts logged:
+`python -m erfp segment [--no-figures]`, each step in `timed(...)`:
 
-1. Download, validate, audit raw data.
-2. `clean` → `add_features` → save `bookings_clean.parquet` and `cleaning_log.csv`.
-3. `nightly_occupancy` → save `occupancy_nightly.parquet`; `estimate_capacity`.
-4. KPI tables and `export_sheets`.
-5. `cancel_rate_table`, `outlier_table`.
+1. Load clean table; build cluster matrix; fit mask (log row counts: train, minus duplicates, minus complimentary).
+2. `select_k` → `seg_k_selection.csv`. If `chosen_k` is null, stop with a clear message asking for k to be set (first run only).
+3. `fit_segments` → model; `assign_segments`; `rfm_scores`; save `segments.parquet`.
+4. Profiles, stability, segment × market, RFM summary.
+5. Baskets, support sweep, rules, upsell, by-group rules, packages.
 6. Figures (unless `--no-figures`).
-7. Preprocessor smoke test: core/full × linear/tree, fit on train, transform valid, assert no NaN, log output widths; write `feature_sets.csv`, `split_sizes.csv`.
-8. Write the `prepare` section of `outputs/summary.md` (B8).
+7. Write the `segment` section of `outputs/summary.md` (B9).
 
-Target: under 60 seconds.
+Target runtime: under 90 seconds.
 
-## B8. Summary section (`outputs/summary.md`, stage `prepare`)
+## B9. Summary section (stage `segment`)
 
-Generated with `DataFrame.to_markdown()`:
+1. **Run info** — time, git hash, versions (add mlxtend), runtime per step.
+2. **Fit data** — rows in train period, after removing duplicates, after removing complimentary; features used; features kept for profiling only and why.
+3. **Choosing k** — the k-selection table, chosen k and the reasoning.
+4. **Segments** — profile table (overall), sizes by hotel, plain-language one-line description of each segment.
+5. **Quality checks** — stability ARI per seed and mean; ARI vs agglomerative; what the cross-tab with market segments shows (one or two sentences).
+6. **RFM** — tier summary table and how tiers relate to cancellation.
+7. **Association rules** — support sweep table (Apriori = FP-Growth check), counts of general and upsell rules, top 10 upsell rules.
+8. **Packages** — the packages table with a one-line pitch for each.
+9. **Hand-off** — `segments.parquet` columns and which later stages use them.
+10. **Figures** — list.
+11. **Deviations and notes** — the code writes "None"; you edit it at the end (include the k choice reasoning and naming).
 
-1. **Run info** — UTC time, short git hash, Python and pandas/numpy/scikit-learn/matplotlib/seaborn versions, runtime per step and total.
-2. **Raw data validation** — rows, columns, SHA-256 and match, hotel counts, checks passed.
-3. **Missing values** — non-zero rows of the audit.
-4. **Cleaning log**.
-5. **Clean data overview** — rows and cancellation rate per hotel, arrival date range, counts of duplicate / complimentary / day-use flags.
-6. **Occupancy and capacity** — window, booking-nights expanded, capacity table.
-7. **KPI answer key (2016)** — `kpi_check`.
-8. **Headline cancellation patterns** — by lead bucket, deposit type, five largest market segments (All hotels).
-9. **Outliers**.
-10. **Features and splits** — core/full counts, leakage guard result, preprocessor widths, split sizes.
-11. **Figures** — list of the 13 paths.
-12. **Deviations and notes** — the code writes "None"; edit manually at the end (B10).
+Format numbers as in the prepare section (thousands separators, rates to 4 decimals, no scientific notation).
 
-## B9. Notebook and tests
+## B10. Notebook and tests
 
-**`notebooks/01_data_kpis_eda.ipynb`** — reads the outputs (first cell runs `python -m erfp prepare` via `subprocess` if they are missing). Sections, each with a short interpretation written from the actual numbers: purpose; raw audit; cleaning log; clean overview; occupancy and capacity (eda_11); KPIs (kpi_check, eda_13, eda_01); cancellation patterns (eda_02–05, eda_10); prices and outliers (eda_06, eda_07, eda_12); correlations and funnel (eda_09, eda_08); features, leakage guard and splits; what the next stage uses. Build with `nbformat`, execute in place with `nbconvert`, commit with outputs.
+**`notebooks/02_segments_and_packages.ipynb`** — reads outputs (runs the stage if missing). Sections, each with a short interpretation from the actual numbers: why segment bookings (not customers); features and why rare flags are profile-only; choosing k (seg_01); segments and personas (seg_02, seg_03, profile table); value of each segment (seg_04); data-driven vs the hotel's own labels (seg_05); stability; RFM tiers (seg_06); baskets and item groups; support sweep and Apriori vs FP-Growth (rules_01); rules (rules_02); packages (rules_03, packages table); what later stages use. Build with `nbformat`, execute in place, commit with outputs.
 
-**`tests/test_prepare.py`** — session fixture that builds the clean table from the raw file (download if needed); CSV tests skip with a clear message if outputs are missing. Required:
+**`tests/test_segment.py`** — fixtures read `segments.parquet`, the model and tables (skip with a clear message if missing). Required:
 
-1. Raw file 119,390 × 32, expected columns, SHA matches (or manifest says not and shape/columns pass).
-2. Cleaning log: 180 dropped (zero guests), 2 dropped (ADR), 119,208 rows; Resort 40,046, City 79,162.
-3. No missing `children, agent, company, country`; no `Undefined` meal.
-4. Cancellation rate Resort 0.2777, City 0.4179 (± 0.001).
-5. Feature sets: no leakage or target; core excludes `country, booking_changes, days_in_waiting_list`; every feature exists in the clean table.
-6. Preprocessor: core/full × linear/tree fit on train, transform valid, no NaN.
-7. Time split: disjoint, covers all rows, max(train) < min(valid) < min(test).
-8. Occupancy: `rooms_stayed ≤ rooms_booked` every night; capacity Resort 180–190, City 218–230.
-9. KPIs: Σ bookings in `kpi_monthly.csv` = clean rows; `kpi_check.csv` has the 17 labels in order; recomputing all 17 from the four Sheets CSVs in pandas matches `kpi_check.csv` (relative error ≤ 1e-6).
-10. Sheets CSVs have exactly the B4 columns in order.
+1. `segments.parquet` has one row per clean booking, unique `booking_id`, no missing values.
+2. Every complimentary booking has `segment_id = -1`; no non-complimentary booking does.
+3. Model metadata: `fit_max_arrival ≤ splits.train_end`; `n_fit_rows` equals the count from `fit_mask`.
+4. Cluster features contain no leakage column and not the target.
+5. `chosen_k` lies within `k_range`, and every non-complimentary segment holds ≥ `min_segment_share` of the fit rows.
+6. Segment ids are ordered by descending fit-row size.
+7. `seg_k_selection.csv` covers every k in `k_range`; inertia decreases with k.
+8. Stability: mean ARI across seeds ≥ 0.7 (if not, the test should fail and the summary should explain).
+9. RFM: R, F, M within their ranges; `rfm_total = R + F + M`; Spearman correlation between `lead_time` and R is negative.
+10. Rules: Apriori and FP-Growth itemset counts are equal at every swept support; every upsell rule has a single consequent in `upsell_items`, confidence ≥ 0.2 and lift ≥ 1.5; no rule's antecedent and consequent share an item group.
+11. `packages.csv` has `n_packages` rows, each with support ≥ `min_support`.
+12. The `segment` section exists in `outputs/summary.md` and the `prepare` section is unchanged.
 
-## B10. Finish and report
+## B11. Finish and report
 
-1. Run `python -m erfp prepare`, `pytest`, and execute the notebook. Fix failures.
-2. Edit "Deviations and notes" in the `prepare` section of `outputs/summary.md`: results that differ from expected values here, decisions this file did not specify, anything the user should know ("None" if nothing).
-3. Set the README workflow row "Data preparation, KPIs, EDA" to "done".
-4. Commit in logical steps (`prepare: add config and I/O helpers`, `prepare: add data download and validation`, `prepare: add cleaning rules and engineered features`, `prepare: add nightly occupancy and capacity`, `prepare: add KPI tables and Sheets exports`, `prepare: add EDA figures`, `prepare: add feature sets, preprocessor and time split`, `prepare: add pipeline, tests, notebook and summary`). Do not push.
-5. Reply with: Python version and install status; `pytest` result; runtime of `prepare`; the directory tree (excluding `.venv`, caches, `*.egg-info`); the full "Deviations and notes"; the list of commits.
+1. Run `python -m erfp segment` (twice: once to see k selection, once after setting `chosen_k` and `names`), `pytest`, and execute the notebook. Fix failures.
+2. Edit "Deviations and notes" in the `segment` section.
+3. Set the README workflow row "Segmentation and package rules" to "done" with its command.
+4. Update Part A of this file: add `segment` to "Completed stages" with a one-line result.
+5. Commit in logical steps (`segment: add RFM scoring and clustering`, `segment: add profiles and stability checks`, `segment: add baskets and association rules`, `segment: add package proposals`, `segment: add figures`, `segment: add stage, tests, notebook and summary`). Do not push.
+6. Reply with: `pytest` result; runtime; the k-selection table and chosen k with reasoning; the segment names with sizes and cancellation rates; mean stability ARI and ARI vs agglomerative; the top 5 upsell rules; the packages table; the full "Deviations and notes"; the list of commits.
 
 ### Acceptance checklist
 
-- [ ] `python -m erfp prepare` runs from a fresh clone (no raw file) in under 60 s
-- [ ] `pytest` passes
-- [ ] 119,208 clean rows; Resort 40,046 / City 79,162; cancellation 27.77% / 41.79%
-- [ ] Capacity ≈ 184 / ≈ 224
-- [ ] Five Sheets CSVs with exact columns; `kpi_check.csv` reproducible from them
-- [ ] 13 figures readable
-- [ ] Notebook executed with outputs saved
-- [ ] Summary section complete, including Deviations and notes
-- [ ] No raw/processed data or `.venv` committed
+- [ ] `python -m erfp segment` runs end to end in under 90 s
+- [ ] `pytest` passes (prepare tests included)
+- [ ] Every booking has a segment; complimentary = −1; ids ordered by size
+- [ ] k chosen with documented reasoning; all segments ≥ 5% of fit rows
+- [ ] Stability mean ARI ≥ 0.7
+- [ ] Apriori and FP-Growth agree; no same-group or redundant rules
+- [ ] 3–4 packages with plain names and pitches
+- [ ] 9 figures readable; notebook executed with outputs
+- [ ] Summary section complete; prepare section unchanged

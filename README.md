@@ -10,7 +10,7 @@ Hotels lose income when booked guests cancel too late to resell the room, and wh
 | Stage | Command | What it produces | Status |
 | --- | --- | --- | --- |
 | Data preparation, KPIs, EDA | `python -m erfp prepare` | Clean table, nightly occupancy, capacity, KPI tables, Sheets exports, EDA figures | done |
-| Segmentation and package rules | — | Guest segments (RFM, K-Means), bundles (Apriori, FP-Growth) | planned |
+| Segmentation and package rules | `python -m erfp segment` | Guest segments (RFM, K-Means), bundles (Apriori, FP-Growth) | done |
 | Cancellation model | — | Calibrated risk scores with SHAP reasons | planned |
 | Demand forecast | — | Weekly net-demand forecast | planned |
 | Policy tests | — | A/B design; causal deposit study | planned |

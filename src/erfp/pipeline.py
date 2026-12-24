@@ -108,6 +108,7 @@ def run_prepare(force_download: bool = False, figures: bool = True) -> None:
     # --- Step 2: Clean and feature engineer ---
     with timed("2_clean"):
         df_clean, cleaning_log = clean(df_raw)
+        df_clean.insert(0, "booking_id", range(len(df_clean)))
         save_csv(cleaning_log, tables_dir / "cleaning_log.csv")
         _log.info("Clean rows: %d", len(df_clean))
 
@@ -417,6 +418,254 @@ def _build_summary(
     return "\n".join(lines)
 
 
+@_register("segment")
+def run_segment(figures: bool = True) -> None:
+    """Run the segmentation and package rules stage."""
+    import numpy as np
+
+    from erfp.segment import (
+        cluster_matrix, fit_mask, select_k, fit_segments,
+        assign_segments, rfm_scores, segment_profiles,
+        stability, segment_vs_market,
+    )
+    from erfp.rules import (
+        build_baskets, support_sweep, mine_rules,
+        general_rules, upsell_rules, rules_by_group, propose_packages,
+    )
+    from erfp.viz import make_segment_figures
+
+    cfg = load_config()
+    tables_dir = out_dir("tables")
+    processed_dir = out_dir("processed")
+
+    # --- Step 1: Load data and build cluster matrix ---
+    with timed("1_load_cluster"):
+        df = read_parquet(processed_dir / "bookings_clean.parquet")
+        X = cluster_matrix(df)
+        mask = fit_mask(df)
+        X_fit = X.loc[mask]
+        train_n = int((df["arrival_date"] <= pd.Timestamp(cfg["splits"]["train_end"])).sum())
+        no_dup_n = int(mask.sum() + df.loc[mask | (df["is_complimentary"] == 1)].shape[0] - df.loc[mask].shape[0])
+        _log.info("Train rows: %d  fit_mask rows: %d", train_n, mask.sum())
+
+    # --- Step 2: K selection ---
+    with timed("2_k_selection"):
+        k_sel = select_k(X_fit)
+        save_csv(k_sel, tables_dir / "seg_k_selection.csv")
+        chosen_k = cfg["segmentation"]["chosen_k"]
+        if chosen_k is None:
+            print("\n" + "=" * 60)
+            print("K-selection table:")
+            print(k_sel.to_string(index=False))
+            print("=" * 60)
+            print("\nSet segmentation.chosen_k in config.yaml, then re-run.")
+            sys.exit(0)
+
+    # --- Step 3: Fit, assign, RFM ---
+    with timed("3_fit_assign_rfm"):
+        model = fit_segments(df)
+        seg_df = assign_segments(df, model)
+        rfm_df = rfm_scores(df)
+        # Merge everything for segments.parquet
+        segments_full = seg_df.merge(rfm_df, on="booking_id", how="left")
+        save_parquet(segments_full, processed_dir / "segments.parquet")
+        _log.info("segments.parquet saved: %d rows", len(segments_full))
+
+        # Merge back for profiling
+        df_seg = df.merge(segments_full, on="booking_id", how="left")
+
+    # --- Step 4: Profiles, stability, cross-tab, RFM summary ---
+    with timed("4_profiles_stability"):
+        profiles = segment_profiles(df_seg)
+        save_csv(profiles, tables_dir / "segment_profiles.csv")
+
+        stab = stability(X_fit, chosen_k)
+        save_csv(stab, tables_dir / "segment_stability.csv")
+
+        svm = segment_vs_market(df_seg)
+        save_csv(svm, tables_dir / "segment_vs_market.csv", index=False)
+
+        # RFM summary: by tier × hotel
+        rfm_summary = (
+            df_seg.groupby(["rfm_tier", "hotel"], observed=True)
+            .agg(
+                bookings=("is_canceled", "count"),
+                cancel_rate=("is_canceled", "mean"),
+                mean_revenue=("revenue", "mean"),
+            )
+            .reset_index()
+        )
+        rfm_summary["cancel_rate"] = rfm_summary["cancel_rate"].round(4)
+        rfm_summary["mean_revenue"] = rfm_summary["mean_revenue"].round(2)
+        save_csv(rfm_summary, tables_dir / "rfm_summary.csv")
+
+    # --- Step 5: Baskets, rules, packages ---
+    with timed("5_rules"):
+        baskets = build_baskets(df_seg)
+        sweep = support_sweep(baskets)
+        save_csv(sweep, tables_dir / "rules_sweep.csv")
+
+        all_rules = mine_rules(baskets, cfg["rules"]["min_support"])
+        gen = general_rules(all_rules)
+        upsell = upsell_rules(all_rules)
+        save_csv(gen.head(50), tables_dir / "rules_general.csv", index=False)
+        save_csv(upsell, tables_dir / "rules_upsell.csv", index=False)
+
+        rbg = rules_by_group(baskets, segments_full)
+        save_csv(rbg, tables_dir / "rules_by_group.csv", index=False)
+
+        packages = propose_packages(upsell)
+        save_csv(packages, tables_dir / "packages.csv", index=False)
+
+    # --- Step 6: Figures ---
+    fig_paths: list = []
+    if figures:
+        with timed("6_figures"):
+            names_cfg = cfg["segmentation"]["names"]
+            fit_labels_arr = model["kmeans"].labels_
+
+            fig_paths = make_segment_figures(
+                k_sel=k_sel,
+                chosen_k=chosen_k,
+                X_fit=X_fit,
+                fit_labels=fit_labels_arr,
+                segment_names=names_cfg,
+                profiles=profiles,
+                seg_vs_mkt=svm,
+                df_with_rfm=df_seg,
+                sweep=sweep,
+                rules_all=all_rules if len(all_rules) > 0 else pd.DataFrame(
+                    columns=["antecedents", "consequents", "support", "confidence", "lift"]),
+                upsell=upsell if len(upsell) > 0 else pd.DataFrame(
+                    columns=["antecedents", "consequents", "support", "confidence", "lift"]),
+            )
+
+    # --- Step 7: Write summary ---
+    with timed("7_summary"):
+        md = _build_segment_summary(
+            df, df_seg, X_fit, mask, k_sel, chosen_k, model,
+            profiles, stab, svm, rfm_summary,
+            sweep, gen, upsell, packages, fig_paths,
+        )
+        write_summary_section("segment", md)
+
+    total = sum(v for k, v in TIMINGS.items() if k.startswith(("1_", "2_", "3_", "4_", "5_", "6_", "7_")))
+    _log.info("segment stage complete — total %.1f s", sum(TIMINGS.values()))
+
+
+def _build_segment_summary(
+    df, df_seg, X_fit, mask, k_sel, chosen_k, model,
+    profiles, stab, svm, rfm_summary,
+    sweep, gen, upsell, packages, fig_paths,
+) -> str:
+    import platform
+    import sklearn
+    import numpy as np
+
+    cfg = load_config()
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    git = _git_hash()
+
+    try:
+        import mlxtend
+        mlxtend_ver = mlxtend.__version__
+    except Exception:
+        mlxtend_ver = "unknown"
+
+    lines = [f"## Segment Stage — {now}  git {git}", ""]
+
+    # 1. Run info
+    lines.append("### 1. Run Info")
+    lines.append(f"- UTC: {now}")
+    lines.append(f"- Git: {git}")
+    lines.append(f"- Python: {platform.python_version()}")
+    lines.append(f"- pandas {pd.__version__} · sklearn {sklearn.__version__} · mlxtend {mlxtend_ver}")
+    lines.append("")
+    lines.append("**Timing:**")
+    for step, t in TIMINGS.items():
+        if step.split("_")[0].isdigit():
+            lines.append(f"- {step}: {t:.2f} s")
+    lines.append(f"- **Total**: {sum(TIMINGS.values()):.2f} s")
+    lines.append("")
+
+    # 2. Fit data
+    lines.append("### 2. Fit Data")
+    sp = cfg["splits"]
+    train_n = int((df["arrival_date"] <= pd.Timestamp(sp["train_end"])).sum())
+    after_dup = int(((df["arrival_date"] <= pd.Timestamp(sp["train_end"])) & (df["is_duplicate_row"] == 0)).sum()) if cfg["segmentation"]["exclude_duplicates"] else train_n
+    after_comp = int(mask.sum())
+    lines.append(f"- Train rows (arrival ≤ {sp['train_end']}): {train_n:,}")
+    lines.append(f"- After removing duplicates: {after_dup:,}")
+    lines.append(f"- After removing complimentary (ADR=0): {after_comp:,}")
+    lines.append(f"- Cluster features: {', '.join(cfg['segmentation']['cluster_features'])}")
+    lines.append(f"- Profile-only features: {', '.join(cfg['segmentation']['profile_only'])}")
+    lines.append("  *(Rare binary flags distort K-Means on standardised data; used only for description)*")
+    lines.append("")
+
+    # 3. K selection
+    lines.append("### 3. K Selection")
+    lines.append(k_sel.to_markdown(index=False))
+    lines.append(f"\n**Chosen k = {chosen_k}**")
+    lines.append("")
+
+    # 4. Segments
+    lines.append("### 4. Segments")
+    overall = profiles[profiles["hotel"] == "All"].copy()
+    lines.append(overall.to_markdown(index=False))
+    lines.append("")
+
+    # 5. Quality checks
+    lines.append("### 5. Quality Checks")
+    seed_rows = stab[stab["comparison"] != "agglomerative_ward"]
+    mean_ari = seed_rows["ari"].mean() if len(seed_rows) else 0.0
+    agg_ari = stab[stab["comparison"] == "agglomerative_ward"]["ari"].values
+    agg_ari_val = float(agg_ari[0]) if len(agg_ari) else 0.0
+    lines.append(f"- Mean ARI across seeds: {mean_ari:.4f}")
+    lines.append(f"- ARI vs AgglomerativeClustering(ward): {agg_ari_val:.4f}")
+    lines.append(stab.to_markdown(index=False))
+    lines.append("")
+
+    # 6. RFM
+    lines.append("### 6. RFM Tiers")
+    lines.append(rfm_summary.to_markdown(index=False))
+    lines.append("")
+
+    # 7. Association rules
+    lines.append("### 7. Association Rules")
+    lines.append(sweep.to_markdown(index=False))
+    lines.append(f"\n- General rules: {len(gen)}")
+    lines.append(f"- Upsell rules: {len(upsell)}")
+    if len(upsell) >= 10:
+        lines.append("\n**Top 10 upsell rules by lift:**")
+        lines.append(upsell.nlargest(10, "lift")[["antecedents", "consequents", "support", "confidence", "lift"]].to_markdown(index=False))
+    lines.append("")
+
+    # 8. Packages
+    lines.append("### 8. Packages")
+    if len(packages):
+        lines.append(packages.to_markdown(index=False))
+    lines.append("")
+
+    # 9. Hand-off
+    lines.append("### 9. Hand-off")
+    lines.append("- `segments.parquet`: booking_id, segment_id, segment_name, R, F, M, rfm_code, rfm_total, rfm_tier")
+    lines.append("- Used by: cancellation model (segment_id as feature), deposit study (matching variable), elasticity (segment × price)")
+    lines.append("")
+
+    # 10. Figures
+    lines.append("### 10. Figures")
+    for p in fig_paths:
+        lines.append(f"- `{Path(p).relative_to(ROOT)}`")
+    lines.append("")
+
+    # 11. Deviations and notes
+    lines.append("### 11. Deviations and Notes")
+    lines.append("None")
+    lines.append("")
+
+    return "\n".join(lines)
+
+
 def main(argv=None) -> None:
     """Entry point: parse subcommand and dispatch."""
     parser = argparse.ArgumentParser(prog="erfp", description="Empty Rooms, Full Plan pipeline")
@@ -428,6 +677,10 @@ def main(argv=None) -> None:
     prep.add_argument("--no-figures", action="store_true",
                       help="Skip EDA figure generation")
 
+    seg = subparsers.add_parser("segment", help="Segmentation and package rules")
+    seg.add_argument("--no-figures", action="store_true",
+                     help="Skip figure generation")
+
     args = parser.parse_args(argv)
 
     if args.stage == "prepare":
@@ -435,6 +688,8 @@ def main(argv=None) -> None:
             force_download=getattr(args, "force_download", False),
             figures=not getattr(args, "no_figures", False),
         )
+    elif args.stage == "segment":
+        run_segment(figures=not getattr(args, "no_figures", False))
     elif args.stage is None:
         parser.print_help()
         sys.exit(1)
