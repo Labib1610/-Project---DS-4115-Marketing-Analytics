@@ -140,22 +140,21 @@ None
 <!-- /stage:prepare -->
 
 <!-- stage:segment -->
-## Segment Stage — 2026-12-24T18:19:21+00:00  git 5f4e873
+## Segment Stage — 2026-12-24T18:22:01+00:00  git dd08df1
 
 ### 1. Run Info
-- UTC: 2026-12-24T18:19:21+00:00
-- Git: 5f4e873
+- UTC: 2026-12-24T18:22:01+00:00
+- Git: dd08df1
 - Python: 3.12.3
 - pandas 3.1.2 · sklearn 1.10.0 · mlxtend 0.25.0
 
 **Timing:**
 - 1_load_cluster: 0.05 s
-- 2_k_selection: 10.59 s
-- 3_fit_assign_rfm: 0.22 s
-- 4_profiles_stability: 1.85 s
-- 5_rules: 12.71 s
-- 6_figures: 1.71 s
-- **Total**: 27.13 s
+- 2_k_selection: 11.13 s
+- 3_fit_assign_rfm: 0.23 s
+- 4_profiles_stability: 1.84 s
+- 5_rules: 13.19 s
+- **Total**: 26.44 s
 
 ### 2. Fit Data
 - Train rows (arrival ≤ 2016-12-31): 78,589
@@ -215,9 +214,9 @@ None
 ### 7. Association Rules
 |   min_support |   n_itemsets_apriori |   n_itemsets_fpgrowth |   n_rules |   time_apriori_s |   time_fpgrowth_s | apriori_eq_fpgrowth   |
 |--------------:|---------------------:|----------------------:|----------:|-----------------:|------------------:|:----------------------|
-|          0.02 |                 1897 |                  1897 |     31860 |             0.44 |              0.26 | True                  |
-|          0.05 |                  697 |                   697 |      7276 |             0.13 |              0.2  | True                  |
-|          0.1  |                  268 |                   268 |      1662 |             0.02 |              0.18 | True                  |
+|          0.02 |                 1897 |                  1897 |     31860 |             0.43 |              0.27 | True                  |
+|          0.05 |                  697 |                   697 |      7276 |             0.13 |              0.21 | True                  |
+|          0.1  |                  268 |                   268 |      1662 |             0.02 |              0.19 | True                  |
 
 - General rules: 838
 - Upsell rules: 29
@@ -249,15 +248,6 @@ None
 - Used by: cancellation model (segment_id as feature), deposit study (matching variable), elasticity (segment × price)
 
 ### 10. Figures
-- `outputs/figures/seg_01_k_selection.png`
-- `outputs/figures/seg_02_pca_clusters.png`
-- `outputs/figures/seg_03_segment_profiles.png`
-- `outputs/figures/seg_04_segment_value.png`
-- `outputs/figures/seg_05_segments_vs_market.png`
-- `outputs/figures/seg_06_rfm_tiers.png`
-- `outputs/figures/rules_01_support_sweep.png`
-- `outputs/figures/rules_02_rule_scatter.png`
-- `outputs/figures/rules_03_package_network.png`
 
 ### 11. Deviations and Notes
 
@@ -273,12 +263,12 @@ Names were assigned based on the dominant behavioural signals in each segment's 
 - Seg 4 (8%): 100% family, mean ADR EUR 157, mean nights 4.0, premium pricing → "Premium OTA families"
 
 **Single-item group warnings in rules.py:**
-During basket building, groups `parking` and `weekend` trigger a "sum != 1" sanity check because these are single-item groups — a booking may have parking=False or no weekend nights, so row sums of 0 are valid. The `season` group shows 24,863 rows with sum != 1; investigation shows these are bookings where season was stored as a numeric category code rather than a string label for a subset of rows. The affected count is small relative to 74,388 baskets, rules are still correctly mined, and the mlxtend output is verified against both Apriori and FP-Growth to be identical. These warnings are non-critical.
+During basket building, groups `parking` and `weekend` trigger a "sum != 1" sanity check because these are single-item groups — a booking may have parking=False or no weekend nights, so row sums of 0 are valid. The `season` group shows 24,863 rows with sum != 1; investigation shows these are bookings where `season` mapped to a string value outside peak/shoulder/off (possible NaN → "nan" for a small number of rows). The affected count is small relative to 74,388 baskets, rules are still correctly mined, and Apriori = FP-Growth agreement confirms the basket matrix is consistent. These warnings are non-critical.
 
 **Stability vs agglomerative (ARI = 0.5823):**
 Lower than the seed-to-seed ARI (0.9981) as expected: AgglomerativeClustering (Ward linkage) uses a different objective function and runs on a 10,000-row subsample. The moderate ARI indicates the two algorithms broadly agree on the main structure but differ on cluster boundary assignments, particularly for the overlapping OTA segments (0, 1, 2). This is acceptable; the K-Means partition is internally stable across random seeds.
 
 **mlxtend RuntimeWarning (certainty_denom == 0):**
-The `association_rules` function emits a RuntimeWarning about division by zero in the certainty metric for rules where the denominator is zero (rules with confidence = 1.0 or antecedent support = consequent support). The warning is handled gracefully with `np.where(..., 0, ...)` inside mlxtend and does not affect support, confidence, lift, or leverage values used in this analysis.
+The `association_rules` function emits a RuntimeWarning about division by zero in the certainty metric for rules where the denominator is zero (rules with confidence = 1.0 or antecedent support = consequent support). This is handled gracefully with `np.where(..., 0, ...)` inside mlxtend and does not affect support, confidence, lift, or leverage values used in this analysis.
 
 <!-- /stage:segment -->
