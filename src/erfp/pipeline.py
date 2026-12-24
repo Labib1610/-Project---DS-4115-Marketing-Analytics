@@ -547,6 +547,7 @@ def run_segment(figures: bool = True) -> None:
                     columns=["antecedents", "consequents", "support", "confidence", "lift"]),
                 upsell=upsell if len(upsell) > 0 else pd.DataFrame(
                     columns=["antecedents", "consequents", "support", "confidence", "lift"]),
+                packages=packages,
             )
 
     # --- Step 7: Write summary ---

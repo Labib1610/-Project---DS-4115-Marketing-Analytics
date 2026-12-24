@@ -1,4 +1,4 @@
 package_name,target,adds,support,confidence,lift
 Long-stay Peak Resort + Half board,"long_stay, peak, resort",meal_HB,0.0242,0.3283,2.5977
 B&B Resort Short-stay + Parking,"meal_BB, resort, short_stay",parking,0.0319,0.2464,2.4792
-Family + High requests,family,req_2plus,0.0271,0.3343,2.0034
+Family Ready bundle,family,"pre-arranged cot, extra bed, connecting rooms",0.0271,0.3343,2.0034

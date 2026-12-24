@@ -224,7 +224,7 @@ Same style rules as before (titles, units, hotel colours where hotels appear, 15
 | `seg_06_rfm_tiers.png` | Bookings and cancellation rate by RFM tier, by hotel |
 | `rules_01_support_sweep.png` | Itemsets and rules vs min support; Apriori vs FP-Growth runtime |
 | `rules_02_rule_scatter.png` | Support vs confidence for all rules, colour = lift; upsell rules highlighted, top 5 labelled |
-| `rules_03_package_network.png` | Network (networkx) of the top 15 upsell rules: item nodes, arrows antecedent → consequent, width = lift |
+| `rules_03_packages.png` | Horizontal bar chart of the proposed packages: label `target → add-on`, bar = lift, confidence and support annotated (replaces the earlier networkx graph) |
 
 ## B7. Tables (`outputs/tables/`)
 

@@ -412,10 +412,15 @@ def propose_packages(upsell: pd.DataFrame) -> pd.DataFrame:
         ant = row["antecedents"]
         cons = row["consequents"]
         name = _make_package_name(ant, cons)
+        adds = cons
+        override = rules_cfg.get("package_labels", {}).get(cons)
+        if override:
+            name = override.get("name", name)
+            adds = override.get("adds", adds)
         rows_out.append({
             "package_name": name,
             "target": ant,
-            "adds": cons,
+            "adds": adds,
             "support": round(row["support"], 4),
             "confidence": round(row["confidence"], 4),
             "lift": round(row["lift"], 4),

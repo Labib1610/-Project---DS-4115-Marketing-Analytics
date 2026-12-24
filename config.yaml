@@ -148,6 +148,12 @@ rules:
   # Distinct upsell items with a qualifying rule (meal_HB, parking, req_2plus);
   # meal_FB has no rule meeting the thresholds. One package per added item.
   n_packages: 3
+  # Human-friendly package overrides, keyed by the add-on item (consequent).
+  # Rule numbers (support/confidence/lift) are never changed.
+  package_labels:
+    req_2plus:
+      name: "Family Ready bundle"
+      adds: "pre-arranged cot, extra bed, connecting rooms"
 
 kpi:
   check_year: 2016             # full calendar year used for the Sheets cross-check

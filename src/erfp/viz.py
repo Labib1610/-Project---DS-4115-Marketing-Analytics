@@ -564,7 +564,8 @@ def fig_seg_profiles_heatmap(profiles: "pd.DataFrame") -> plt.Figure:
     overall = overall[overall["segment_id"] != -1].sort_values("segment_id")
 
     num_cols = [
-        "median_lead_time", "mean_nights", "mean_adr", "mean_guests",
+        "median_lead_time", "mean_nights", "mean_weekend_share",
+        "mean_adr", "adr_per_guest", "mean_guests",
         "family_share", "mean_special_requests", "agent_share",
         "repeat_share", "parking_share", "cancel_rate", "mean_rfm_total",
     ]
@@ -572,12 +573,16 @@ def fig_seg_profiles_heatmap(profiles: "pd.DataFrame") -> plt.Figure:
     mat = overall[num_cols].to_numpy(dtype=float)
     mat_std = (mat - mat.mean(axis=0)) / (mat.std(axis=0) + 1e-9)
 
+    col_label_map = {
+        "mean_weekend_share": "Weekend-night share",
+        "adr_per_guest": "ADR per guest",
+    }
     row_labels = [f"{row['segment_id']}: {row['segment_name']}"
                   for _, row in overall.iterrows()]
-    col_labels = [c.replace("_", " ").title() for c in num_cols]
+    col_labels = [col_label_map.get(c, c.replace("_", " ").title()) for c in num_cols]
 
-    pct_cols = {"family_share", "agent_share", "repeat_share",
-                "parking_share", "cancel_rate"}
+    pct_cols = {"mean_weekend_share", "family_share", "agent_share",
+                "repeat_share", "parking_share", "cancel_rate"}
 
     fig, ax = plt.subplots(figsize=(14, max(4, len(row_labels) * 1.2)))
     im = ax.imshow(mat_std, cmap="RdBu_r", aspect="auto", vmin=-2.5, vmax=2.5)
@@ -807,6 +812,33 @@ def fig_rules_network(upsell: "pd.DataFrame", top_n: int = 15) -> plt.Figure:
     return fig
 
 
+def fig_rules_packages(packages: "pd.DataFrame") -> plt.Figure:
+    """rules_03: horizontal bar chart of packages — bar = lift, labelled 'target → add-on',
+    annotated with confidence and support."""
+    set_style()
+    pk = packages.copy().sort_values("lift", ascending=True).reset_index(drop=True)
+    labels = [f"{t} → {a}" for t, a in zip(pk["target"], pk["adds"])]
+    y = np.arange(len(pk))
+
+    fig, ax = plt.subplots(figsize=(11, max(3, len(pk) * 1.2)))
+    bars = ax.barh(y, pk["lift"], color="#2a9d8f", alpha=0.85)
+    ax.set_yticks(y)
+    ax.set_yticklabels(labels, fontsize=9)
+    ax.set_xlabel("Lift")
+    ax.set_title("Proposed Packages (bar = lift; confidence and support annotated)")
+    ax.grid(True, axis="x")
+
+    xmax = float(pk["lift"].max()) if len(pk) else 1.0
+    ax.set_xlim(0, xmax * 1.35)
+    for bar, (_, r) in zip(bars, pk.iterrows()):
+        ax.text(bar.get_width() + xmax * 0.02, bar.get_y() + bar.get_height() / 2,
+                f"lift {r['lift']:.2f} · conf {r['confidence'] * 100:.0f}% · "
+                f"support {r['support'] * 100:.1f}%",
+                va="center", ha="left", fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
 def make_segment_figures(
     k_sel: "pd.DataFrame",
     chosen_k: int,
@@ -819,6 +851,7 @@ def make_segment_figures(
     sweep: "pd.DataFrame",
     rules_all: "pd.DataFrame",
     upsell: "pd.DataFrame",
+    packages: "pd.DataFrame",
 ) -> list[Path]:
     """Generate all 9 segment figures and return paths."""
     paths = []
@@ -830,5 +863,5 @@ def make_segment_figures(
     paths.append(savefig(fig_rfm_tiers(df_with_rfm), "seg_06_rfm_tiers"))
     paths.append(savefig(fig_rules_support_sweep(sweep), "rules_01_support_sweep"))
     paths.append(savefig(fig_rules_scatter(rules_all, upsell), "rules_02_rule_scatter"))
-    paths.append(savefig(fig_rules_network(upsell), "rules_03_package_network"))
+    paths.append(savefig(fig_rules_packages(packages), "rules_03_packages"))
     return paths

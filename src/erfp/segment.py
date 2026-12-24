@@ -272,13 +272,17 @@ def rfm_scores(df: pd.DataFrame) -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 
 def segment_profiles(df_with_segments: pd.DataFrame) -> pd.DataFrame:
-    """Return per-segment profile table (overall and by hotel)."""
+    """Return per-segment profile table (overall and by hotel).
+
+    revenue_share is computed against the realized revenue of each table's own
+    scope (overall, or a single hotel) so the column sums to 1 within each table.
+    """
     df = df_with_segments.copy()
-    total_revenue = df.loc[df["is_canceled"] == 0, "revenue"].sum()
-    if total_revenue == 0:
-        total_revenue = 1.0
 
     def _profile(sub: pd.DataFrame, hotel_label: str) -> pd.DataFrame:
+        total_revenue = sub.loc[sub["is_canceled"] == 0, "revenue"].sum()
+        if total_revenue == 0:
+            total_revenue = 1.0
         rows = []
         for seg_id, grp in sub.groupby("segment_id", observed=True, sort=True):
             seg_name = grp["segment_name"].iloc[0]

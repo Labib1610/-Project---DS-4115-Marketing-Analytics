@@ -63,6 +63,22 @@ def packages(cfg):
 
 
 @pytest.fixture(scope="session")
+def package_segments(cfg):
+    path = Path(cfg["paths"]["tables"]) / "package_segments.csv"
+    if not path.exists():
+        pytest.skip("package_segments.csv not found")
+    return pd.read_csv(path)
+
+
+@pytest.fixture(scope="session")
+def profiles(cfg):
+    path = Path(cfg["paths"]["tables"]) / "segment_profiles.csv"
+    if not path.exists():
+        pytest.skip("segment_profiles.csv not found")
+    return pd.read_csv(path)
+
+
+@pytest.fixture(scope="session")
 def stab(cfg):
     path = Path(cfg["paths"]["tables"]) / "segment_stability.csv"
     if not path.exists():
@@ -229,6 +245,18 @@ def test_k_selection_inertia_decreasing(k_sel):
 
 
 # ---------------------------------------------------------------------------
+# 7b. Per-hotel revenue shares sum to 1
+# ---------------------------------------------------------------------------
+
+def test_revenue_share_sums_to_one_per_table(profiles):
+    """revenue_share must sum to 1 (±0.001) within each hotel scope (and 'All')."""
+    for hotel, grp in profiles.groupby("hotel"):
+        total = grp["revenue_share"].sum()
+        assert abs(total - 1.0) <= 0.001, \
+            f"revenue_share for '{hotel}' sums to {total:.4f}, expected 1.0"
+
+
+# ---------------------------------------------------------------------------
 # 8. Stability mean ARI >= 0.7
 # ---------------------------------------------------------------------------
 
@@ -302,6 +330,24 @@ def test_no_same_group_rules(upsell):
 
 
 # ---------------------------------------------------------------------------
+# 10b. Basket integrity — a broken group must raise
+# ---------------------------------------------------------------------------
+
+def test_broken_basket_group_raises(clean_df):
+    """A broken mutually-exclusive group must make build_baskets raise."""
+    from erfp.rules import build_baskets
+    df = clean_df.copy()
+    df["meal"] = df["meal"].astype(str)
+    # Give one stayed, non-day-use row an unrecognised meal so none of
+    # BB/HB/FB/SC match and the 'meal' group sums to 0 for that row.
+    mask = (df["is_canceled"] == 0) & (df["total_nights"] > 0)
+    idx = df.index[mask][0]
+    df.loc[idx, "meal"] = "XX"
+    with pytest.raises(ValueError):
+        build_baskets(df)
+
+
+# ---------------------------------------------------------------------------
 # 11. Packages
 # ---------------------------------------------------------------------------
 
@@ -314,6 +360,32 @@ def test_packages_support(packages, cfg):
     """Every package must meet min_support."""
     min_sup = cfg["rules"]["min_support"]
     assert (packages["support"] >= min_sup).all()
+
+
+def test_packages_unique_add_ons(packages):
+    """Each package must sell a distinct add-on item (at most one per add-on)."""
+    adds = packages["adds"].tolist()
+    assert len(adds) == len(set(adds)), f"Duplicate add-on items in packages: {adds}"
+
+
+# ---------------------------------------------------------------------------
+# 11b. Package segments
+# ---------------------------------------------------------------------------
+
+def test_package_segments_columns(package_segments, segments):
+    """package_segments must have one column per (non-complimentary) segment plus
+    package_name, adds and top_segment."""
+    seg_names = set(
+        segments.loc[segments["segment_id"] != -1, "segment_name"].unique()
+    )
+    cols = set(package_segments.columns)
+    assert {"package_name", "adds", "top_segment"} <= cols
+    assert seg_names <= cols, f"Missing segment columns: {seg_names - cols}"
+    # The per-segment share columns are exactly the segment names
+    share_cols = cols - {"package_name", "adds", "top_segment"}
+    assert share_cols == seg_names
+    # top_segment values must be one of the segment names
+    assert set(package_segments["top_segment"]) <= seg_names
 
 
 # ---------------------------------------------------------------------------

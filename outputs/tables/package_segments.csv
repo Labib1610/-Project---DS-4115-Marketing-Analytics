@@ -1,4 +1,4 @@
 package_name,adds,Early-planning long stays (agent-booked),Weekday short stays (agent-booked),Weekend breaks (agent-booked),Last-minute direct & corporate,Family holidays,top_segment
 Long-stay Peak Resort + Half board,meal_HB,0.4065,0.0017,0.0017,0.0197,0.3199,Early-planning long stays (agent-booked)
 B&B Resort Short-stay + Parking,parking,0.0003,0.6525,0.5349,0.6054,0.2368,Weekday short stays (agent-booked)
-Family + High requests,req_2plus,0.0,0.0,0.0003,0.0017,1.0,Family holidays
+Family Ready bundle,"pre-arranged cot, extra bed, connecting rooms",0.0,0.0,0.0003,0.0017,1.0,Family holidays

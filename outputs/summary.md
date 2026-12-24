@@ -158,22 +158,22 @@ None
 <!-- /stage:prepare -->
 
 <!-- stage:segment -->
-## Segment Stage — 2026-12-24T18:50:23+00:00  git c19ffed
+## Segment Stage — 2026-12-24T19:03:57+00:00  git cef818d
 
 ### 1. Run Info
-- UTC: 2026-12-24T18:50:23+00:00
-- Git: c19ffed
+- UTC: 2026-12-24T19:03:57+00:00
+- Git: cef818d
 - Python: 3.12.3
 - pandas 3.1.2 · sklearn 1.10.0 · mlxtend 0.25.0
 
 **Timing:**
 - 1_load_cluster: 0.05 s
-- 2_k_selection: 10.50 s
+- 2_k_selection: 10.34 s
 - 3_fit_assign_rfm: 0.22 s
-- 4_profiles_stability: 1.84 s
-- 5_rules: 16.72 s
-- 6_figures: 1.72 s
-- **Total**: 31.05 s
+- 4_profiles_stability: 1.86 s
+- 5_rules: 16.28 s
+- 6_figures: 1.64 s
+- **Total**: 30.40 s
 
 ### 2. Fit Data
 - Train rows (arrival ≤ 2016-12-31): 78,589
@@ -221,11 +221,11 @@ None
 |   segment_id | segment_name                             | hotel        |   bookings |   share |   median_lead_time |   mean_nights |   mean_adr |   adr_per_guest |   mean_guests |   mean_weekend_share |   no_weekend_share |   family_share |   mean_special_requests |   agent_share |   repeat_share |   parking_share |   resort_share |   non_refund_share |   groups_share |   cancel_rate |   revenue_share | top_market_segment   | top_distribution_channel   |   mean_rfm_total |
 |-------------:|:-----------------------------------------|:-------------|-----------:|--------:|-------------------:|--------------:|-----------:|----------------:|--------------:|---------------------:|-------------------:|---------------:|------------------------:|--------------:|---------------:|----------------:|---------------:|-------------------:|---------------:|--------------:|----------------:|:---------------------|:---------------------------|-----------------:|
 |           -1 | Complimentary (ADR = 0)                  | Resort Hotel |        739 |  0.0185 |                 10 |          1.58 |       0    |            0    |          2.23 |               0.1106 |             0.7686 |         0.0609 |                   0.51  |        0.5494 |         0.1854 |          0.0853 |              1 |             0      |         0.1407 |        0.111  |          0      | Online TA            | TA/TO                      |            6.038 |
-|            0 | Early-planning long stays (agent-booked) | Resort Hotel |      16726 |  0.4177 |                122 |          6.77 |     100.3  |           51.57 |          1.96 |               0.2822 |             0.0766 |         0      |                   0.718 |        0.972  |         0.01   |          0.0885 |              1 |             0.044  |         0.1152 |        0.3315 |          0.2837 | Online TA            | TA/TO                      |            7.616 |
-|            1 | Weekday short stays (agent-booked)       | Resort Hotel |       7667 |  0.1915 |                 14 |          1.91 |      84.74 |           48.5  |          1.79 |               0.0212 |             0.9309 |         0      |                   0.642 |        1      |         0.0481 |          0.1692 |              1 |             0.038  |         0.1183 |        0.2346 |          0.0359 | Online TA            | TA/TO                      |            6.971 |
-|            2 | Weekend breaks (agent-booked)            | Resort Hotel |       4065 |  0.1015 |                 28 |          2.13 |      84.68 |           46.71 |          1.85 |               0.7078 |             0      |         0.0002 |                   0.614 |        0.9941 |         0.0342 |          0.1562 |              1 |             0.0603 |         0.2032 |        0.2711 |          0.0209 | Online TA            | TA/TO                      |            6.635 |
-|            3 | Last-minute direct & corporate           | Resort Hotel |       6976 |  0.1742 |                  7 |          2.37 |      71.62 |           46.82 |          1.6  |               0.214  |             0.5959 |         0.0016 |                   0.246 |        0.0001 |         0.1323 |          0.1773 |              1 |             0.0635 |         0.2911 |        0.1717 |          0.0379 | Direct               | Direct                     |            7.165 |
-|            4 | Family holidays                          | Resort Hotel |       3873 |  0.0967 |                 67 |          4.8  |     163.32 |           46.66 |          3.53 |               0.2707 |             0.2667 |         0.9997 |                   0.853 |        0.897  |         0.0108 |          0.2006 |              1 |             0.001  |         0.0096 |        0.3599 |          0.068  | Online TA            | TA/TO                      |            8.189 |
+|            0 | Early-planning long stays (agent-booked) | Resort Hotel |      16726 |  0.4177 |                122 |          6.77 |     100.3  |           51.57 |          1.96 |               0.2822 |             0.0766 |         0      |                   0.718 |        0.972  |         0.01   |          0.0885 |              1 |             0.044  |         0.1152 |        0.3315 |          0.6355 | Online TA            | TA/TO                      |            7.616 |
+|            1 | Weekday short stays (agent-booked)       | Resort Hotel |       7667 |  0.1915 |                 14 |          1.91 |      84.74 |           48.5  |          1.79 |               0.0212 |             0.9309 |         0      |                   0.642 |        1      |         0.0481 |          0.1692 |              1 |             0.038  |         0.1183 |        0.2346 |          0.0805 | Online TA            | TA/TO                      |            6.971 |
+|            2 | Weekend breaks (agent-booked)            | Resort Hotel |       4065 |  0.1015 |                 28 |          2.13 |      84.68 |           46.71 |          1.85 |               0.7078 |             0      |         0.0002 |                   0.614 |        0.9941 |         0.0342 |          0.1562 |              1 |             0.0603 |         0.2032 |        0.2711 |          0.0469 | Online TA            | TA/TO                      |            6.635 |
+|            3 | Last-minute direct & corporate           | Resort Hotel |       6976 |  0.1742 |                  7 |          2.37 |      71.62 |           46.82 |          1.6  |               0.214  |             0.5959 |         0.0016 |                   0.246 |        0.0001 |         0.1323 |          0.1773 |              1 |             0.0635 |         0.2911 |        0.1717 |          0.0849 | Direct               | Direct                     |            7.165 |
+|            4 | Family holidays                          | Resort Hotel |       3873 |  0.0967 |                 67 |          4.8  |     163.32 |           46.66 |          3.53 |               0.2707 |             0.2667 |         0.9997 |                   0.853 |        0.897  |         0.0108 |          0.2006 |              1 |             0.001  |         0.0096 |        0.3599 |          0.1523 | Online TA            | TA/TO                      |            8.189 |
 
 ### 5. Quality Checks
 - Mean ARI across seeds: 0.9981
@@ -252,8 +252,8 @@ None
 ### 7. Association Rules
 |   min_support |   n_itemsets_apriori |   n_itemsets_fpgrowth |   n_rules |   time_apriori_s |   time_fpgrowth_s | apriori_eq_fpgrowth   |
 |--------------:|---------------------:|----------------------:|----------:|-----------------:|------------------:|:----------------------|
-|          0.02 |                 2275 |                  2275 |     39914 |             0.57 |              0.27 | True                  |
-|          0.05 |                  819 |                   819 |      8674 |             0.18 |              0.21 | True                  |
+|          0.02 |                 2275 |                  2275 |     39914 |             0.55 |              0.27 | True                  |
+|          0.05 |                  819 |                   819 |      8674 |             0.17 |              0.21 | True                  |
 |          0.1  |                  297 |                   297 |      1814 |             0.06 |              0.19 | True                  |
 
 - General rules: 960
@@ -277,18 +277,18 @@ None
 - Distinct upsell items with a qualifying rule: 3 (meal_HB, parking, req_2plus). One package per added item.
 - No upsell rule met the confidence/lift thresholds for: meal_FB (too rare to form a reliable rule).
 
-| package_name                       | target                      | adds      |   support |   confidence |   lift |
-|:-----------------------------------|:----------------------------|:----------|----------:|-------------:|-------:|
-| Long-stay Peak Resort + Half board | long_stay, peak, resort     | meal_HB   |    0.0242 |       0.3283 | 2.5977 |
-| B&B Resort Short-stay + Parking    | meal_BB, resort, short_stay | parking   |    0.0319 |       0.2464 | 2.4792 |
-| Family + High requests             | family                      | req_2plus |    0.0271 |       0.3343 | 2.0034 |
+| package_name                       | target                      | adds                                          |   support |   confidence |   lift |
+|:-----------------------------------|:----------------------------|:----------------------------------------------|----------:|-------------:|-------:|
+| Long-stay Peak Resort + Half board | long_stay, peak, resort     | meal_HB                                       |    0.0242 |       0.3283 | 2.5977 |
+| B&B Resort Short-stay + Parking    | meal_BB, resort, short_stay | parking                                       |    0.0319 |       0.2464 | 2.4792 |
+| Family Ready bundle                | family                      | pre-arranged cot, extra bed, connecting rooms |    0.0271 |       0.3343 | 2.0034 |
 
 **Package target match — share of each segment's Resort Hotel bookings matching the target:**
-| package_name                       | adds      |   Early-planning long stays (agent-booked) |   Weekday short stays (agent-booked) |   Weekend breaks (agent-booked) |   Last-minute direct & corporate |   Family holidays | top_segment                              |
-|:-----------------------------------|:----------|-------------------------------------------:|-------------------------------------:|--------------------------------:|---------------------------------:|------------------:|:-----------------------------------------|
-| Long-stay Peak Resort + Half board | meal_HB   |                                     0.4065 |                               0.0017 |                          0.0017 |                           0.0197 |            0.3199 | Early-planning long stays (agent-booked) |
-| B&B Resort Short-stay + Parking    | parking   |                                     0.0003 |                               0.6525 |                          0.5349 |                           0.6054 |            0.2368 | Weekday short stays (agent-booked)       |
-| Family + High requests             | req_2plus |                                     0      |                               0      |                          0.0003 |                           0.0017 |            1      | Family holidays                          |
+| package_name                       | adds                                          |   Early-planning long stays (agent-booked) |   Weekday short stays (agent-booked) |   Weekend breaks (agent-booked) |   Last-minute direct & corporate |   Family holidays | top_segment                              |
+|:-----------------------------------|:----------------------------------------------|-------------------------------------------:|-------------------------------------:|--------------------------------:|---------------------------------:|------------------:|:-----------------------------------------|
+| Long-stay Peak Resort + Half board | meal_HB                                       |                                     0.4065 |                               0.0017 |                          0.0017 |                           0.0197 |            0.3199 | Early-planning long stays (agent-booked) |
+| B&B Resort Short-stay + Parking    | parking                                       |                                     0.0003 |                               0.6525 |                          0.5349 |                           0.6054 |            0.2368 | Weekday short stays (agent-booked)       |
+| Family Ready bundle                | pre-arranged cot, extra bed, connecting rooms |                                     0      |                               0      |                          0.0003 |                           0.0017 |            1      | Family holidays                          |
 
 ### 9. Hand-off
 - `segments.parquet`: booking_id, segment_id, segment_name, R, F, M, rfm_code, rfm_total, rfm_tier
@@ -303,7 +303,7 @@ None
 - `outputs/figures/seg_06_rfm_tiers.png`
 - `outputs/figures/rules_01_support_sweep.png`
 - `outputs/figures/rules_02_rule_scatter.png`
-- `outputs/figures/rules_03_package_network.png`
+- `outputs/figures/rules_03_packages.png`
 
 ### 11. Deviations and Notes
 - **Choice of k = 5.** k = 2 scores highest on silhouette but splits only families from everyone else and is too coarse to act on. k = 5 sits at the inertia elbow, has a local Davies-Bouldin dip versus k = 4, keeps every segment well above the 5% floor, and yields five interpretable, behaviour-based groups. k >= 9 breaks the 5% rule.
