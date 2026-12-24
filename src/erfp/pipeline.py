@@ -720,7 +720,27 @@ def _build_segment_summary(
 
     # 11. Deviations and notes
     lines.append("### 11. Deviations and Notes")
-    lines.append("None")
+    lines.append(
+        "- **Choice of k = 5.** k = 2 scores highest on silhouette but splits "
+        "only families from everyone else and is too coarse to act on. k = 5 sits "
+        "at the inertia elbow, has a local Davies-Bouldin dip versus k = 4, keeps "
+        "every segment well above the 5% floor, and yields five interpretable, "
+        "behaviour-based groups. k >= 9 breaks the 5% rule."
+    )
+    lines.append(
+        "- **RFM recency is lead time reversed.** The R score is built from "
+        "lead time (shorter lead -> higher R), and lead time is itself one of the "
+        "strongest drivers of cancellation (see the prepare-stage lead-bucket "
+        "table). So the relationship between RFM tier and cancellation rate shown "
+        "above is partly built in by construction, not an independent finding — "
+        "high-R (short-lead) bookings cancel less largely because short-lead "
+        "bookings cancel less."
+    )
+    lines.append(
+        "- **ARI vs agglomerative is lower than seed-to-seed ARI.** This is "
+        "expected: Ward linkage optimises a different objective and runs on a "
+        "subsample, so moderate agreement still indicates a stable core structure."
+    )
     lines.append("")
 
     return "\n".join(lines)

@@ -1,9 +1,9 @@
 <!-- stage:prepare -->
-## Prepare Stage — 2026-12-24T18:47:41Z  git 0dad7ce
+## Prepare Stage — 2026-12-24T18:49:51Z  git c19ffed
 
 ### 1. Run Info
-- UTC: 2026-12-24T18:47:41Z
-- Git: 0dad7ce
+- UTC: 2026-12-24T18:49:51Z
+- Git: c19ffed
 - Python: 3.12.3
 - pandas 3.1.2 · numpy 2.5.5 · scikit-learn 1.10.0 · matplotlib 3.11.2 · seaborn 0.13.2
 
@@ -12,12 +12,12 @@
 - 1_validate: 0.04
 - 2_clean: 0.17
 - 2_features: 0.11
-- 3_occupancy: 0.15
+- 3_occupancy: 0.14
 - 4_kpis: 0.04
-- 5_cancel_outlier: 0.20
-- 6_figures: 2.77
-- 7_features_preprocessor: 0.87
-- **Total**: 4.37
+- 5_cancel_outlier: 0.21
+- 6_figures: 2.79
+- 7_features_preprocessor: 0.94
+- **Total**: 4.47
 
 ### 2. Raw Data Validation
 - Rows: 119,390, Columns: 32
@@ -158,22 +158,22 @@ None
 <!-- /stage:prepare -->
 
 <!-- stage:segment -->
-## Segment Stage — 2026-12-24T18:48:13+00:00  git 0dad7ce
+## Segment Stage — 2026-12-24T18:50:23+00:00  git c19ffed
 
 ### 1. Run Info
-- UTC: 2026-12-24T18:48:13+00:00
-- Git: 0dad7ce
+- UTC: 2026-12-24T18:50:23+00:00
+- Git: c19ffed
 - Python: 3.12.3
 - pandas 3.1.2 · sklearn 1.10.0 · mlxtend 0.25.0
 
 **Timing:**
 - 1_load_cluster: 0.05 s
-- 2_k_selection: 10.43 s
-- 3_fit_assign_rfm: 0.23 s
-- 4_profiles_stability: 1.89 s
-- 5_rules: 16.62 s
-- 6_figures: 1.69 s
-- **Total**: 30.91 s
+- 2_k_selection: 10.50 s
+- 3_fit_assign_rfm: 0.22 s
+- 4_profiles_stability: 1.84 s
+- 5_rules: 16.72 s
+- 6_figures: 1.72 s
+- **Total**: 31.05 s
 
 ### 2. Fit Data
 - Train rows (arrival ≤ 2016-12-31): 78,589
@@ -252,8 +252,8 @@ None
 ### 7. Association Rules
 |   min_support |   n_itemsets_apriori |   n_itemsets_fpgrowth |   n_rules |   time_apriori_s |   time_fpgrowth_s | apriori_eq_fpgrowth   |
 |--------------:|---------------------:|----------------------:|----------:|-----------------:|------------------:|:----------------------|
-|          0.02 |                 2275 |                  2275 |     39914 |             0.56 |              0.27 | True                  |
-|          0.05 |                  819 |                   819 |      8674 |             0.18 |              0.22 | True                  |
+|          0.02 |                 2275 |                  2275 |     39914 |             0.57 |              0.27 | True                  |
+|          0.05 |                  819 |                   819 |      8674 |             0.18 |              0.21 | True                  |
 |          0.1  |                  297 |                   297 |      1814 |             0.06 |              0.19 | True                  |
 
 - General rules: 960
@@ -306,6 +306,8 @@ None
 - `outputs/figures/rules_03_package_network.png`
 
 ### 11. Deviations and Notes
-None
+- **Choice of k = 5.** k = 2 scores highest on silhouette but splits only families from everyone else and is too coarse to act on. k = 5 sits at the inertia elbow, has a local Davies-Bouldin dip versus k = 4, keeps every segment well above the 5% floor, and yields five interpretable, behaviour-based groups. k >= 9 breaks the 5% rule.
+- **RFM recency is lead time reversed.** The R score is built from lead time (shorter lead -> higher R), and lead time is itself one of the strongest drivers of cancellation (see the prepare-stage lead-bucket table). So the relationship between RFM tier and cancellation rate shown above is partly built in by construction, not an independent finding — high-R (short-lead) bookings cancel less largely because short-lead bookings cancel less.
+- **ARI vs agglomerative is lower than seed-to-seed ARI.** This is expected: Ward linkage optimises a different objective and runs on a subsample, so moderate agreement still indicates a stable core structure.
 
 <!-- /stage:segment -->
