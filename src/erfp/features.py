@@ -79,6 +79,71 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+# Weekend nights in this dataset: the reconstructed arrival_date sits one day
+# ahead of the true calendar date used to flag weekend nights, so a true
+# Saturday/Sunday night falls on the stored arrival_date's weekday Sunday(6) or
+# Monday(0). Counting these reproduces stays_in_weekend_nights exactly.
+_WEEKEND_WEEKDAYS = (6, 0)
+
+
+def _weekend_share_from_dates(arrival: pd.Series, nights: np.ndarray) -> np.ndarray:
+    """Return weekend-night share per stay from arrival dates and night counts (vectorised)."""
+    w0 = pd.DatetimeIndex(arrival).weekday.to_numpy()
+    nights = nights.astype(int)
+    safe = np.where(nights > 0, nights, 1)
+    days = np.arange(7)
+    weekday = (w0[:, None] + days[None, :]) % 7
+    in_weekend = np.isin(weekday, _WEEKEND_WEEKDAYS)
+    within = days[None, :] < (safe % 7)[:, None]
+    remainder = (in_weekend & within).sum(axis=1)
+    count = 2 * (safe // 7) + remainder
+    return np.where(nights > 0, count / safe, 0.0)
+
+
+def lite_frame(df: pd.DataFrame, from_template: bool = False) -> pd.DataFrame:
+    """Return the lite feature matrix from the clean dataset or a filled booking-log template."""
+    cfg = load_config()
+    lite_cfg = cfg["lite"]
+    channel_map = lite_cfg["channel_map"]
+    channel_other = lite_cfg["channel_other"]
+    channel_levels = list(dict.fromkeys(channel_map.values())) + [channel_other]
+
+    out = pd.DataFrame(index=df.index)
+
+    if from_template:
+        arrival = pd.to_datetime(df["arrival_date"])
+        booking = pd.to_datetime(df["booking_date"])
+        nights = df["nights"].to_numpy()
+        out["lead_time"] = (arrival - booking).dt.days.to_numpy()
+        out["nights"] = nights
+        out["weekend_share"] = _weekend_share_from_dates(arrival, nights)
+        out["adults"] = df["adults"].to_numpy()
+        out["children"] = df["children"].to_numpy()
+        out["room_rate"] = df["room_rate"].to_numpy()
+        month = arrival.dt.month.to_numpy()
+        out["month_sin"] = np.sin(2 * np.pi * month / 12)
+        out["month_cos"] = np.cos(2 * np.pi * month / 12)
+        out["resort"] = int(str(lite_cfg["property_type_default"]).lower() == "resort")
+        channel = df["channel"].astype(str).to_numpy()
+    else:
+        out["lead_time"] = df["lead_time"].to_numpy()
+        out["nights"] = df["total_nights"].to_numpy()
+        out["weekend_share"] = df["weekend_share"].to_numpy()
+        out["adults"] = df["adults"].to_numpy()
+        out["children"] = (df["children"] + df["babies"]).to_numpy()
+        out["room_rate"] = df["adr"].to_numpy()
+        out["month_sin"] = df["month_sin"].to_numpy()
+        out["month_cos"] = df["month_cos"].to_numpy()
+        out["resort"] = (df["hotel"].astype(str) == "Resort Hotel").astype(int).to_numpy()
+        channel = df["market_segment"].astype(str).map(channel_map).fillna(channel_other).to_numpy()
+
+    channel = np.where(np.isin(channel, channel_levels), channel, channel_other)
+    for level in channel_levels:
+        out[f"channel_{level}"] = (channel == level).astype(int)
+
+    return out
+
+
 def assert_no_leakage(columns: list[str]) -> None:
     """Raise ValueError if any leakage column or target is in columns."""
     cfg = load_config()
@@ -122,12 +187,20 @@ def feature_sets() -> dict:
 
 
 def build_preprocessor(
-    feature_set: str = "core", model_kind: str = "tree"
+    feature_set: str = "core",
+    model_kind: str = "tree",
+    extra_categorical: list[str] | None = None,
 ) -> ColumnTransformer:
-    """Return an unfitted ColumnTransformer for the given feature set and model kind."""
+    """Return an unfitted ColumnTransformer for the given feature set and model kind.
+
+    extra_categorical adds columns (e.g. segment_id) to the categorical block
+    without editing features.categorical in config.
+    """
     fs = feature_sets()[feature_set]
     numeric_cols = fs["numeric"]
-    categorical_cols = fs["categorical"]
+    categorical_cols = list(fs["categorical"])
+    if extra_categorical:
+        categorical_cols = categorical_cols + list(extra_categorical)
     high_card = fs["high_cardinality"]
 
     cfg = load_config()

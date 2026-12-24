@@ -1,0 +1,4 @@
+booking_id,booking_date,arrival_date,nights,adults,children,channel,room_rate,advance_paid,status
+1,2017-05-20,2017-06-24,3,2,2,online_agent,135,0,stayed
+2,2017-07-07,2017-07-14,2,2,0,direct,95,0,stayed
+3,2017-08-01,2017-08-02,1,1,0,corporate,110,0,
