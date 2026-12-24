@@ -478,3 +478,345 @@ def make_eda_figures(
     paths.append(savefig(fig_nightly_occupancy(occ, capacity), "eda_11_nightly_occupancy"))
     paths.extend(savefig(fn(df), name) for fn, name in post_11)
     return paths
+
+
+# ---------------------------------------------------------------------------
+# Segment figures
+# ---------------------------------------------------------------------------
+
+def fig_seg_k_selection(k_sel: pd.DataFrame, chosen_k: int) -> plt.Figure:
+    """seg_01: inertia, silhouette and Davies-Bouldin vs k; chosen k marked."""
+    set_style()
+    fig, axes = plt.subplots(1, 3, figsize=(14, 4))
+    fig.suptitle("K-Means K Selection", fontsize=12)
+
+    metrics = [
+        ("inertia", "Inertia", axes[0]),
+        ("silhouette", "Silhouette Score", axes[1]),
+        ("davies_bouldin", "Davies-Bouldin Index", axes[2]),
+    ]
+
+    for metric, ylabel, ax in metrics:
+        for _, row in k_sel.iterrows():
+            k = int(row["k"])
+            v = row[metric]
+            marker = "o" if row["all_segments_ge_min"] else "o"
+            fc = "#2a9d8f" if row["all_segments_ge_min"] else "white"
+            ec = "#2a9d8f"
+            ax.plot(k, v, marker=marker, markersize=8,
+                    color="#2a9d8f", markerfacecolor=fc, markeredgecolor=ec,
+                    markeredgewidth=1.5)
+        ax.plot(k_sel["k"], k_sel[metric], color="#2a9d8f", linewidth=1.2, zorder=0)
+        # Mark chosen k
+        row_chosen = k_sel[k_sel["k"] == chosen_k]
+        if len(row_chosen):
+            ax.axvline(chosen_k, color="red", linestyle="--", linewidth=1.0,
+                       label=f"chosen k={chosen_k}")
+            ax.legend(fontsize=8)
+        ax.set_xlabel("k")
+        ax.set_ylabel(ylabel)
+        ax.set_title(ylabel)
+        ax.set_xticks(k_sel["k"].tolist())
+
+    fig.tight_layout()
+    return fig
+
+
+def fig_seg_pca_clusters(X_fit: "pd.DataFrame", labels: "np.ndarray",
+                         segment_names: dict) -> plt.Figure:
+    """seg_02: PCA scatter coloured by segment."""
+    from sklearn.decomposition import PCA
+    set_style()
+
+    n_sample = min(10000, len(X_fit))
+    rng = np.random.default_rng(42)
+    idx = rng.choice(len(X_fit), size=n_sample, replace=False)
+    X_sub = X_fit.iloc[idx].to_numpy(dtype=float)
+    labs_sub = labels[idx]
+
+    from sklearn.preprocessing import StandardScaler
+    X_scaled = StandardScaler().fit_transform(X_sub)
+    pca = PCA(n_components=2, random_state=42)
+    Z = pca.fit_transform(X_scaled)
+    ev = pca.explained_variance_ratio_
+
+    unique_segs = sorted(np.unique(labs_sub))
+    cmap = plt.colormaps["tab10"].resampled(len(unique_segs))
+
+    fig, ax = plt.subplots(figsize=(9, 7))
+    for i, seg in enumerate(unique_segs):
+        mask = labs_sub == seg
+        name = segment_names.get(str(seg), f"Segment {seg}")
+        ax.scatter(Z[mask, 0], Z[mask, 1], s=6, alpha=0.4, color=cmap(i),
+                   label=f"{seg}: {name}", rasterized=True)
+    ax.set_xlabel(f"PC1 ({ev[0]*100:.1f}% var)")
+    ax.set_ylabel(f"PC2 ({ev[1]*100:.1f}% var)")
+    ax.set_title("PCA of Cluster Features (10,000-row sample)")
+    ax.legend(fontsize=8, markerscale=2)
+    fig.tight_layout()
+    return fig
+
+
+def fig_seg_profiles_heatmap(profiles: "pd.DataFrame") -> plt.Figure:
+    """seg_03: heatmap of standardised profile metrics per segment."""
+    set_style()
+    overall = profiles[profiles["hotel"] == "All"].copy()
+    overall = overall[overall["segment_id"] != -1].sort_values("segment_id")
+
+    num_cols = [
+        "median_lead_time", "mean_nights", "mean_adr", "mean_guests",
+        "family_share", "mean_special_requests", "agent_share",
+        "repeat_share", "parking_share", "cancel_rate", "mean_rfm_total",
+    ]
+    num_cols = [c for c in num_cols if c in overall.columns]
+    mat = overall[num_cols].to_numpy(dtype=float)
+    mat_std = (mat - mat.mean(axis=0)) / (mat.std(axis=0) + 1e-9)
+
+    row_labels = [f"{row['segment_id']}: {row['segment_name']}"
+                  for _, row in overall.iterrows()]
+    col_labels = [c.replace("_", " ").title() for c in num_cols]
+
+    fig, ax = plt.subplots(figsize=(14, max(4, len(row_labels) * 1.2)))
+    im = ax.imshow(mat_std, cmap="RdBu_r", aspect="auto", vmin=-2.5, vmax=2.5)
+    plt.colorbar(im, ax=ax, shrink=0.6, label="Std units")
+
+    ax.set_xticks(range(len(col_labels)))
+    ax.set_xticklabels(col_labels, rotation=40, ha="right", fontsize=8)
+    ax.set_yticks(range(len(row_labels)))
+    ax.set_yticklabels(row_labels, fontsize=9)
+
+    for r in range(mat.shape[0]):
+        for c in range(mat.shape[1]):
+            v = mat[r, c]
+            ax.text(c, r, f"{v:.1f}", ha="center", va="center", fontsize=7)
+
+    ax.set_title("Segment Profile Heatmap (standardised; annotated with raw means)")
+    fig.tight_layout()
+    return fig
+
+
+def fig_seg_value(profiles: "pd.DataFrame", hotels=None) -> plt.Figure:
+    """seg_04: share of bookings, cancel rate, revenue share by segment × hotel."""
+    set_style()
+    if hotels is None:
+        hotels = ["Resort Hotel", "City Hotel"]
+
+    overall = profiles[(profiles["hotel"] == "All") & (profiles["segment_id"] != -1)].copy()
+    n_segs = len(overall)
+
+    fig, axes = plt.subplots(1, 3, figsize=(14, 5))
+    fig.suptitle("Segment Value", fontsize=12)
+    metrics = [
+        ("share", "Share of Bookings", axes[0]),
+        ("cancel_rate", "Cancellation Rate", axes[1]),
+        ("revenue_share", "Revenue Share", axes[2]),
+    ]
+
+    x = np.arange(n_segs)
+    w = 0.6
+    cmap = plt.colormaps["tab10"].resampled(n_segs)
+
+    for metric, ylabel, ax in metrics:
+        bars = ax.bar(x, overall[metric], width=w,
+                      color=[cmap(i) for i in range(n_segs)])
+        for bar, val in zip(bars, overall[metric]):
+            ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.002,
+                    f"{val:.2f}", ha="center", va="bottom", fontsize=8)
+        ax.set_xticks(x)
+        ax.set_xticklabels([f"Seg {sid}" for sid in overall["segment_id"]], fontsize=8)
+        ax.set_ylabel(ylabel)
+        ax.set_title(ylabel)
+        if metric in ("share", "cancel_rate", "revenue_share"):
+            import matplotlib.ticker as mticker
+            ax.yaxis.set_major_formatter(mticker.PercentFormatter(1.0))
+
+    fig.tight_layout()
+    return fig
+
+
+def fig_seg_vs_market(seg_vs_market: "pd.DataFrame") -> plt.Figure:
+    """seg_05: row-normalised heatmap of segment × market_segment."""
+    set_style()
+    df = seg_vs_market.set_index("segment_id")
+    fig, ax = plt.subplots(figsize=(12, max(4, len(df) * 0.9)))
+    im = ax.imshow(df.values.astype(float), cmap="Blues", aspect="auto", vmin=0, vmax=1)
+    plt.colorbar(im, ax=ax, shrink=0.7, label="Row proportion")
+    ax.set_xticks(range(len(df.columns)))
+    ax.set_xticklabels(df.columns, rotation=30, ha="right", fontsize=8)
+    ax.set_yticks(range(len(df.index)))
+    ax.set_yticklabels([f"Seg {i}" for i in df.index], fontsize=9)
+    for r in range(len(df.index)):
+        for c in range(len(df.columns)):
+            v = df.values[r, c]
+            ax.text(c, r, f"{v:.2f}", ha="center", va="center", fontsize=7,
+                    color="white" if v > 0.5 else "black")
+    ax.set_title("Segment × Market Segment (row-normalised)")
+    fig.tight_layout()
+    return fig
+
+
+def fig_rfm_tiers(df: "pd.DataFrame") -> plt.Figure:
+    """seg_06: bookings and cancellation rate by RFM tier × hotel."""
+    set_style()
+    hotels = ["Resort Hotel", "City Hotel"]
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+    fig.suptitle("RFM Tier: Bookings and Cancellation Rate", fontsize=12)
+
+    tiers_order = ["low", "mid", "high"]
+    x = np.arange(len(tiers_order))
+    w = 0.35
+
+    for ax, hotel in zip(axes, hotels):
+        sub = df[df["hotel"] == hotel]
+        tier_grp = (
+            sub.groupby("rfm_tier", observed=True)
+            .agg(bookings=("is_canceled", "count"), cancellations=("is_canceled", "sum"))
+            .reindex(tiers_order)
+            .fillna(0)
+        )
+        tier_grp["cancel_rate"] = (tier_grp["cancellations"] / tier_grp["bookings"]).fillna(0)
+
+        ax2 = ax.twinx()
+        ax.bar(x, tier_grp["bookings"], width=w, color=HOTEL_COLORS[hotel], alpha=0.8, label="Bookings")
+        ax2.plot(x, tier_grp["cancel_rate"], "k--o", markersize=6, label="Cancel rate")
+        ax.set_xticks(x)
+        ax.set_xticklabels(tiers_order)
+        ax.set_xlabel("RFM Tier")
+        ax.set_ylabel("Bookings")
+        ax2.set_ylabel("Cancellation Rate")
+        ax.set_title(hotel)
+        import matplotlib.ticker as mticker
+        ax2.yaxis.set_major_formatter(mticker.PercentFormatter(1.0))
+        lines1, labels1 = ax.get_legend_handles_labels()
+        lines2, labels2 = ax2.get_legend_handles_labels()
+        ax.legend(lines1 + lines2, labels1 + labels2, fontsize=8)
+
+    fig.tight_layout()
+    return fig
+
+
+def fig_rules_support_sweep(sweep: "pd.DataFrame") -> plt.Figure:
+    """rules_01: itemsets and rules vs min support; Apriori vs FP-Growth runtime."""
+    set_style()
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
+    fig.suptitle("Association Rules: Support Sweep", fontsize=12)
+
+    ax1.plot(sweep["min_support"], sweep["n_itemsets_apriori"], "o-", label="Apriori itemsets", color="#2a9d8f")
+    ax1.plot(sweep["min_support"], sweep["n_itemsets_fpgrowth"], "s--", label="FP-Growth itemsets", color="#e76f51")
+    ax1.plot(sweep["min_support"], sweep["n_rules"], "^:", label="Rules", color="#264653")
+    ax1.set_xlabel("Min Support")
+    ax1.set_ylabel("Count")
+    ax1.set_title("Itemsets and Rules vs Support")
+    ax1.legend()
+
+    ax2.bar(np.arange(len(sweep)) - 0.2, sweep["time_apriori_s"], width=0.35,
+            label="Apriori", color="#2a9d8f", alpha=0.9)
+    ax2.bar(np.arange(len(sweep)) + 0.2, sweep["time_fpgrowth_s"], width=0.35,
+            label="FP-Growth", color="#e76f51", alpha=0.9)
+    ax2.set_xticks(range(len(sweep)))
+    ax2.set_xticklabels([f"{v:.2f}" for v in sweep["min_support"]])
+    ax2.set_xlabel("Min Support")
+    ax2.set_ylabel("Runtime (s)")
+    ax2.set_title("Algorithm Runtime")
+    ax2.legend()
+
+    fig.tight_layout()
+    return fig
+
+
+def fig_rules_scatter(rules_all: "pd.DataFrame", upsell: "pd.DataFrame") -> plt.Figure:
+    """rules_02: support vs confidence, colour = lift; upsell highlighted, top 5 labelled."""
+    set_style()
+    fig, ax = plt.subplots(figsize=(10, 7))
+
+    sc = ax.scatter(rules_all["support"], rules_all["confidence"],
+                    c=rules_all["lift"], cmap="viridis", s=15, alpha=0.5)
+    plt.colorbar(sc, ax=ax, label="Lift")
+
+    if len(upsell):
+        ax.scatter(upsell["support"], upsell["confidence"],
+                   color="red", s=40, alpha=0.8, zorder=5, label="Upsell rules")
+
+    top5 = rules_all.nlargest(5, "lift")
+    for _, row in top5.iterrows():
+        ax.annotate(
+            f"{row['antecedents'][:20]}→{row['consequents']}",
+            (row["support"], row["confidence"]),
+            fontsize=6, xytext=(5, 5), textcoords="offset points",
+        )
+
+    ax.set_xlabel("Support")
+    ax.set_ylabel("Confidence")
+    ax.set_title("Association Rules: Support vs Confidence (colour = Lift)")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def fig_rules_network(upsell: "pd.DataFrame", top_n: int = 15) -> plt.Figure:
+    """rules_03: network of top upsell rules — antecedent → consequent, width = lift."""
+    import networkx as nx
+    set_style()
+
+    top = upsell.nlargest(top_n, "lift")
+    G = nx.DiGraph()
+
+    for _, row in top.iterrows():
+        for ant in row["antecedents"].split(", "):
+            G.add_node(ant.strip(), kind="antecedent")
+        cons = row["consequents"].strip()
+        G.add_node(cons, kind="consequent")
+        for ant in row["antecedents"].split(", "):
+            G.add_edge(ant.strip(), cons, lift=row["lift"])
+
+    fig, ax = plt.subplots(figsize=(12, 9))
+    pos = nx.spring_layout(G, seed=42, k=1.5)
+
+    ant_nodes = [n for n, d in G.nodes(data=True) if d.get("kind") == "antecedent"]
+    cons_nodes = [n for n, d in G.nodes(data=True) if d.get("kind") == "consequent"]
+
+    nx.draw_networkx_nodes(G, pos, nodelist=ant_nodes, node_color="#aec6e8",
+                           node_size=800, ax=ax)
+    nx.draw_networkx_nodes(G, pos, nodelist=cons_nodes, node_color="#f4a261",
+                           node_size=1000, ax=ax)
+    nx.draw_networkx_labels(G, pos, font_size=8, ax=ax)
+
+    lifts = [G[u][v]["lift"] for u, v in G.edges()]
+    max_lift = max(lifts) if lifts else 1.0
+    widths = [2 + 4 * (l / max_lift) for l in lifts]
+
+    nx.draw_networkx_edges(G, pos, width=widths, alpha=0.7,
+                           edge_color="#264653", arrows=True,
+                           arrowsize=15, ax=ax)
+
+    ax.set_title(f"Top {top_n} Upsell Rules Network (width = lift, orange = target item)")
+    ax.axis("off")
+    fig.tight_layout()
+    return fig
+
+
+def make_segment_figures(
+    k_sel: "pd.DataFrame",
+    chosen_k: int,
+    X_fit: "pd.DataFrame",
+    fit_labels: "np.ndarray",
+    segment_names: dict,
+    profiles: "pd.DataFrame",
+    seg_vs_mkt: "pd.DataFrame",
+    df_with_rfm: "pd.DataFrame",
+    sweep: "pd.DataFrame",
+    rules_all: "pd.DataFrame",
+    upsell: "pd.DataFrame",
+) -> list[Path]:
+    """Generate all 9 segment figures and return paths."""
+    paths = []
+    paths.append(savefig(fig_seg_k_selection(k_sel, chosen_k), "seg_01_k_selection"))
+    paths.append(savefig(fig_seg_pca_clusters(X_fit, fit_labels, segment_names), "seg_02_pca_clusters"))
+    paths.append(savefig(fig_seg_profiles_heatmap(profiles), "seg_03_segment_profiles"))
+    paths.append(savefig(fig_seg_value(profiles), "seg_04_segment_value"))
+    paths.append(savefig(fig_seg_vs_market(seg_vs_mkt), "seg_05_segments_vs_market"))
+    paths.append(savefig(fig_rfm_tiers(df_with_rfm), "seg_06_rfm_tiers"))
+    paths.append(savefig(fig_rules_support_sweep(sweep), "rules_01_support_sweep"))
+    paths.append(savefig(fig_rules_scatter(rules_all, upsell), "rules_02_rule_scatter"))
+    paths.append(savefig(fig_rules_network(upsell), "rules_03_package_network"))
+    return paths
