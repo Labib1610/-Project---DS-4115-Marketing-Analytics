@@ -104,6 +104,49 @@ splits:                        # by arrival_date (used by the cancellation model
   valid_end: "2017-03-31"
   test_end: "2017-08-31"
 
+segmentation:
+  # Behavioural features used for clustering (computed in segment.py).
+  cluster_features: [log_lead_time, log_total_nights, weekend_share, log_adr,
+                     total_guests, is_family, total_of_special_requests, has_agent]
+  # Rare yes/no features distort K-Means on standardised data; they are used
+  # only to describe segments, not to form them.
+  profile_only: [is_repeated_guest, required_car_parking_spaces, is_canceled,
+                 hotel, market_segment, distribution_channel, deposit_type]
+  fit_on: train                 # arrival_date <= splits.train_end
+  exclude_duplicates: true      # fit on de-duplicated rows so group bookings do not dominate
+  exclude_complimentary: true   # ADR = 0 stays get their own label, not a cluster
+  k_range: [2, 10]
+  min_segment_share: 0.05       # every chosen segment must hold >= 5% of fit rows
+  n_init: 10
+  silhouette_sample: 15000
+  stability_seeds: [0, 1, 2, 3, 4]
+  agglomerative_sample: 10000
+  chosen_k: 5                   # set after reviewing k selection (B4.4)
+  names:                        # segment_id -> plain name, set after reviewing profiles (B4.6)
+    "0": "Long-stay OTA planners"
+    "1": "OTA short-break bookers"
+    "2": "OTA mid-stay couples"
+    "3": "Last-minute direct loyalists"
+    "4": "Premium OTA families"
+rfm:
+  # R: shorter lead time = higher score (more committed); F: prior completed stays;
+  # M: booking value (adr x total_nights). Quantile cut-points fitted on the train period.
+  r_bins: 5
+  m_bins: 5
+  f_edges: [0, 1, 2]            # 0 -> 1, 1 -> 2, >= 2 -> 3
+  tiers: {low: [3, 6], mid: [7, 9], high: [10, 13]}
+rules:
+  basket_source: stayed         # non-cancelled bookings only
+  min_support_sweep: [0.02, 0.05, 0.10]
+  min_support: 0.02             # used for the final rule set
+  general: {min_confidence: 0.4, min_lift: 1.2}
+  # Extras are rare (parking ~10%, half board ~13%), so upsell rules need a lower
+  # confidence floor and a higher lift floor.
+  upsell: {min_confidence: 0.2, min_lift: 1.5}
+  upsell_items: [parking, meal_HB, meal_FB, req_2plus]
+  max_antecedent_len: 3
+  n_packages: 4
+
 kpi:
   check_year: 2016             # full calendar year used for the Sheets cross-check
   currency: EUR (assumed; Portuguese hotels)

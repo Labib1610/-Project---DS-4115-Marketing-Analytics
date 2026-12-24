@@ -16,4 +16,6 @@ ipykernel>=6.25
 nbconvert>=7.0
 nbformat>=5.9
 pytest>=7.4
-# ---- later stages append their packages below, one commented section each ----
+# ---- segmentation and package rules ----
+mlxtend>=0.23
+networkx>=3.2
