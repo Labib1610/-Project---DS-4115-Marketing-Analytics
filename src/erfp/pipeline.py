@@ -616,6 +616,32 @@ def _build_segment_summary(
     overall = profiles[profiles["hotel"] == "All"].copy()
     lines.append(overall.to_markdown(index=False))
     lines.append("")
+
+    # Name rationale, grounded in the profile numbers
+    lines.append("**Segment names (justified by the numbers above):**")
+    for _, r in overall.sort_values("segment_id").iterrows():
+        if int(r["segment_id"]) == -1:
+            continue
+        lines.append(
+            f"- **{int(r['segment_id'])} — {r['segment_name']}**: "
+            f"median lead {r['median_lead_time']:.0f} days, "
+            f"mean {r['mean_nights']:.2f} nights, "
+            f"weekend-night share {r['mean_weekend_share']:.2f} "
+            f"(no-weekend share {r['no_weekend_share']:.2f}), "
+            f"family share {r['family_share']:.2f}, "
+            f"ADR/guest {r['adr_per_guest']:.2f}, "
+            f"agent share {r['agent_share']:.2f}, "
+            f"repeat share {r['repeat_share']:.2f}, "
+            f"top market {r['top_market_segment']}, "
+            f"cancel rate {r['cancel_rate']:.4f}."
+        )
+    lines.append(
+        "\n*\"Agent-booked\" covers online agents, offline agents and groups "
+        "(market segments Online TA, Offline TA/TO and Groups), as distinct from "
+        "the direct/corporate segment 3.*"
+    )
+    lines.append("")
+
     resort = profiles[profiles["hotel"] == "Resort Hotel"].copy()
     if len(resort):
         lines.append("**Resort Hotel only:**")

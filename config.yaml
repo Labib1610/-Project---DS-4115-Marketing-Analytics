@@ -123,11 +123,11 @@ segmentation:
   agglomerative_sample: 10000
   chosen_k: 5                   # set after reviewing k selection (B4.4)
   names:                        # segment_id -> plain name, set after reviewing profiles (B4.6)
-    "0": "Long-stay OTA planners"
-    "1": "OTA short-break bookers"
-    "2": "OTA mid-stay couples"
-    "3": "Last-minute direct loyalists"
-    "4": "Premium OTA families"
+    "0": "Early-planning long stays (agent-booked)"
+    "1": "Weekday short stays (agent-booked)"
+    "2": "Weekend breaks (agent-booked)"
+    "3": "Last-minute direct & corporate"
+    "4": "Family holidays"
 rfm:
   # R: shorter lead time = higher score (more committed); F: prior completed stays;
   # M: booking value (adr x total_nights). Quantile cut-points fitted on the train period.
