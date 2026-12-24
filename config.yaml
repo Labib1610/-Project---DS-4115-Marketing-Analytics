@@ -48,7 +48,7 @@ engineered:
   seasons:              # arrival month -> season (same mapping for both hotels)
     peak: [6, 7, 8, 9]
     shoulder: [4, 5, 10]
-    off: [11, 12, 1, 2, 3]
+    "off": [11, 12, 1, 2, 3]   # quoted: unquoted `off` parses as boolean False in YAML
 
 features:
   numeric:

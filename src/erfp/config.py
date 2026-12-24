@@ -32,11 +32,38 @@ ROOT: Path = _find_root()
 # Config
 # ---------------------------------------------------------------------------
 
+def _assert_no_bool(obj: Any, path: str = "config") -> None:
+    """Raise if any dict key or list item anywhere in obj is a bool.
+
+    Catches YAML pitfalls such as unquoted `off`/`on`/`yes`/`no` being parsed
+    as booleans instead of strings.
+    """
+    if isinstance(obj, dict):
+        for key, value in obj.items():
+            if isinstance(key, bool):
+                raise ValueError(
+                    f"Boolean key {key!r} at {path} — likely an unquoted YAML keyword "
+                    f"(off/on/yes/no/true/false). Quote it in config.yaml."
+                )
+            _assert_no_bool(key, f"{path} (key)")
+            _assert_no_bool(value, f"{path}.{key}")
+    elif isinstance(obj, (list, tuple)):
+        for i, item in enumerate(obj):
+            if isinstance(item, bool):
+                raise ValueError(
+                    f"Boolean list item {item!r} at {path}[{i}] — likely an unquoted "
+                    f"YAML keyword (off/on/yes/no/true/false). Quote it in config.yaml."
+                )
+            _assert_no_bool(item, f"{path}[{i}]")
+
+
 @functools.lru_cache(maxsize=1)
 def load_config() -> dict:
     """Return the parsed config.yaml (cached after first call)."""
     with open(ROOT / "config.yaml", "r") as fh:
-        return yaml.safe_load(fh)
+        cfg = yaml.safe_load(fh)
+    _assert_no_bool(cfg)
+    return cfg
 
 
 def resolve(rel: str) -> Path:

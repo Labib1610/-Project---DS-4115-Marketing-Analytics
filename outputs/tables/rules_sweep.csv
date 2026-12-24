@@ -1,4 +1,4 @@
 min_support,n_itemsets_apriori,n_itemsets_fpgrowth,n_rules,time_apriori_s,time_fpgrowth_s,apriori_eq_fpgrowth
-0.02,1897,1897,31860,0.43,0.27,True
-0.05,697,697,7276,0.13,0.21,True
-0.1,268,268,1662,0.02,0.19,True
+0.02,2275,2275,39914,0.55,0.28,True
+0.05,819,819,8674,0.18,0.21,True
+0.1,297,297,1814,0.06,0.19,True

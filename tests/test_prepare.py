@@ -86,6 +86,12 @@ def test_raw_sha(cfg):
             assert manifest["columns"] == cfg["data"]["expected_cols"]
 
 
+def test_config_no_bool_keys_or_list_items(cfg):
+    """No dict key or list item anywhere in the config is a bool (YAML guard)."""
+    from erfp.config import _assert_no_bool
+    _assert_no_bool(cfg)  # raises on violation
+
+
 # ---------------------------------------------------------------------------
 # Test 2 — Cleaning log row counts
 # ---------------------------------------------------------------------------
@@ -134,6 +140,31 @@ def test_no_missing_country(feat_df):
 def test_no_undefined_meal(feat_df):
     meals = feat_df["meal"].astype(str).unique()
     assert "Undefined" not in meals, f"Undefined found in meal values: {meals}"
+
+
+# ---------------------------------------------------------------------------
+# Test 3b — Season mapping (guards the unquoted-`off` YAML bug)
+# ---------------------------------------------------------------------------
+
+def test_season_values_exact(feat_df):
+    """Season takes exactly the three expected labels, with no missing values."""
+    assert feat_df["season"].isna().sum() == 0
+    values = set(feat_df["season"].astype(str).unique())
+    assert values == {"peak", "shoulder", "off"}, \
+        f"Unexpected season values: {values}"
+
+
+def test_season_each_month_one_label(cfg):
+    """Every month 1-12 maps to exactly one season in the config."""
+    seasons_cfg = cfg["engineered"]["seasons"]
+    month_to_seasons: dict[int, list[str]] = {m: [] for m in range(1, 13)}
+    for season, months in seasons_cfg.items():
+        assert isinstance(season, str), f"Season key {season!r} is not a string"
+        for m in months:
+            month_to_seasons[m].append(season)
+    for m in range(1, 13):
+        assert len(month_to_seasons[m]) == 1, \
+            f"Month {m} maps to {month_to_seasons[m]}, expected exactly one season"
 
 
 # ---------------------------------------------------------------------------
