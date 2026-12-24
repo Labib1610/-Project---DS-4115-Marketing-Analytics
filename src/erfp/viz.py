@@ -576,9 +576,13 @@ def fig_seg_profiles_heatmap(profiles: "pd.DataFrame") -> plt.Figure:
                   for _, row in overall.iterrows()]
     col_labels = [c.replace("_", " ").title() for c in num_cols]
 
+    pct_cols = {"family_share", "agent_share", "repeat_share",
+                "parking_share", "cancel_rate"}
+
     fig, ax = plt.subplots(figsize=(14, max(4, len(row_labels) * 1.2)))
     im = ax.imshow(mat_std, cmap="RdBu_r", aspect="auto", vmin=-2.5, vmax=2.5)
     plt.colorbar(im, ax=ax, shrink=0.6, label="Std units")
+    ax.grid(False)
 
     ax.set_xticks(range(len(col_labels)))
     ax.set_xticklabels(col_labels, rotation=40, ha="right", fontsize=8)
@@ -588,7 +592,8 @@ def fig_seg_profiles_heatmap(profiles: "pd.DataFrame") -> plt.Figure:
     for r in range(mat.shape[0]):
         for c in range(mat.shape[1]):
             v = mat[r, c]
-            ax.text(c, r, f"{v:.1f}", ha="center", va="center", fontsize=7)
+            txt = f"{v * 100:.0f}%" if num_cols[c] in pct_cols else f"{v:.1f}"
+            ax.text(c, r, txt, ha="center", va="center", fontsize=7)
 
     ax.set_title("Segment Profile Heatmap (standardised; annotated with raw means)")
     fig.tight_layout()
@@ -621,7 +626,7 @@ def fig_seg_value(profiles: "pd.DataFrame", hotels=None) -> plt.Figure:
                       color=[cmap(i) for i in range(n_segs)])
         for bar, val in zip(bars, overall[metric]):
             ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.002,
-                    f"{val:.2f}", ha="center", va="bottom", fontsize=8)
+                    f"{val * 100:.1f}%", ha="center", va="bottom", fontsize=8)
         ax.set_xticks(x)
         ax.set_xticklabels([f"Seg {sid}" for sid in overall["segment_id"]], fontsize=8)
         ax.set_ylabel(ylabel)
@@ -638,9 +643,13 @@ def fig_seg_vs_market(seg_vs_market: "pd.DataFrame") -> plt.Figure:
     """seg_05: row-normalised heatmap of segment × market_segment."""
     set_style()
     df = seg_vs_market.set_index("segment_id")
+    # Drop market-segment columns that are below 1% in every row
+    keep = [c for c in df.columns if df[c].max() >= 0.01]
+    df = df[keep]
     fig, ax = plt.subplots(figsize=(12, max(4, len(df) * 0.9)))
     im = ax.imshow(df.values.astype(float), cmap="Blues", aspect="auto", vmin=0, vmax=1)
     plt.colorbar(im, ax=ax, shrink=0.7, label="Row proportion")
+    ax.grid(False)
     ax.set_xticks(range(len(df.columns)))
     ax.set_xticklabels(df.columns, rotation=30, ha="right", fontsize=8)
     ax.set_yticks(range(len(df.index)))
@@ -648,7 +657,7 @@ def fig_seg_vs_market(seg_vs_market: "pd.DataFrame") -> plt.Figure:
     for r in range(len(df.index)):
         for c in range(len(df.columns)):
             v = df.values[r, c]
-            ax.text(c, r, f"{v:.2f}", ha="center", va="center", fontsize=7,
+            ax.text(c, r, f"{v * 100:.0f}%", ha="center", va="center", fontsize=7,
                     color="white" if v > 0.5 else "black")
     ax.set_title("Segment × Market Segment (row-normalised)")
     fig.tight_layout()
@@ -679,6 +688,9 @@ def fig_rfm_tiers(df: "pd.DataFrame") -> plt.Figure:
         ax2 = ax.twinx()
         ax.bar(x, tier_grp["bookings"], width=w, color=HOTEL_COLORS[hotel], alpha=0.8, label="Bookings")
         ax2.plot(x, tier_grp["cancel_rate"], "k--o", markersize=6, label="Cancel rate")
+        # Only the left (bookings) axis shows a grid; the twin axis grid is off
+        ax.grid(True, axis="y")
+        ax2.grid(False)
         ax.set_xticks(x)
         ax.set_xticklabels(tiers_order)
         ax.set_xlabel("RFM Tier")

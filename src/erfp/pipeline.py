@@ -404,9 +404,11 @@ def _build_summary(
         lines.append(f"- {split_name}: {mask.sum():,} rows")
     lines.append("")
 
-    # 11. Figures
+    # 11. Figures — list every prepare figure on disk (eda_*, sheets_*)
     lines.append("### 11. Figures")
-    for p in fig_paths:
+    fig_dir = out_dir("figures")
+    prep_figs = sorted(fig_dir.glob("eda_*.png")) + sorted(fig_dir.glob("sheets_*.png"))
+    for p in prep_figs:
         lines.append(f"- `{p.relative_to(ROOT)}`")
     lines.append("")
 
@@ -708,9 +710,11 @@ def _build_segment_summary(
     lines.append("- Used by: cancellation model (segment_id as feature), deposit study (matching variable), elasticity (segment × price)")
     lines.append("")
 
-    # 10. Figures
+    # 10. Figures — list every segment figure on disk (seg_*, rules_*)
     lines.append("### 10. Figures")
-    for p in fig_paths:
+    fig_dir = out_dir("figures")
+    seg_figs = sorted(fig_dir.glob("seg_*.png")) + sorted(fig_dir.glob("rules_*.png"))
+    for p in seg_figs:
         lines.append(f"- `{Path(p).relative_to(ROOT)}`")
     lines.append("")
 

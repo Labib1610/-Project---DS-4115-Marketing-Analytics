@@ -1,23 +1,23 @@
 <!-- stage:prepare -->
-## Prepare Stage — 2026-12-24T18:33:02Z  git ce24a2b
+## Prepare Stage — 2026-12-24T18:47:41Z  git 0dad7ce
 
 ### 1. Run Info
-- UTC: 2026-12-24T18:33:02Z
-- Git: ce24a2b
+- UTC: 2026-12-24T18:47:41Z
+- Git: 0dad7ce
 - Python: 3.12.3
 - pandas 3.1.2 · numpy 2.5.5 · scikit-learn 1.10.0 · matplotlib 3.11.2 · seaborn 0.13.2
 
 **Timing (seconds):**
 - 1_download: 0.02
-- 1_validate: 0.05
+- 1_validate: 0.04
 - 2_clean: 0.17
 - 2_features: 0.11
 - 3_occupancy: 0.15
 - 4_kpis: 0.04
-- 5_cancel_outlier: 0.22
-- 6_figures: 2.91
-- 7_features_preprocessor: 0.89
-- **Total**: 4.55
+- 5_cancel_outlier: 0.20
+- 6_figures: 2.77
+- 7_features_preprocessor: 0.87
+- **Total**: 4.37
 
 ### 2. Raw Data Validation
 - Rows: 119,390, Columns: 32
@@ -147,6 +147,10 @@
 - `outputs/figures/eda_11_nightly_occupancy.png`
 - `outputs/figures/eda_12_outlier_boxplots.png`
 - `outputs/figures/eda_13_revenue_realized_vs_lost.png`
+- `outputs/figures/sheets_cancel_rate_by_month.png`
+- `outputs/figures/sheets_kpi_check.png`
+- `outputs/figures/sheets_occupancy_by_month.png`
+- `outputs/figures/sheets_revenue_lost_by_segment.png`
 
 ### 12. Deviations and Notes
 None
@@ -154,21 +158,22 @@ None
 <!-- /stage:prepare -->
 
 <!-- stage:segment -->
-## Segment Stage — 2026-12-24T18:45:18+00:00  git 426d374
+## Segment Stage — 2026-12-24T18:48:13+00:00  git 0dad7ce
 
 ### 1. Run Info
-- UTC: 2026-12-24T18:45:18+00:00
-- Git: 426d374
+- UTC: 2026-12-24T18:48:13+00:00
+- Git: 0dad7ce
 - Python: 3.12.3
 - pandas 3.1.2 · sklearn 1.10.0 · mlxtend 0.25.0
 
 **Timing:**
 - 1_load_cluster: 0.05 s
-- 2_k_selection: 10.93 s
-- 3_fit_assign_rfm: 0.24 s
-- 4_profiles_stability: 1.97 s
-- 5_rules: 16.63 s
-- **Total**: 29.82 s
+- 2_k_selection: 10.43 s
+- 3_fit_assign_rfm: 0.23 s
+- 4_profiles_stability: 1.89 s
+- 5_rules: 16.62 s
+- 6_figures: 1.69 s
+- **Total**: 30.91 s
 
 ### 2. Fit Data
 - Train rows (arrival ≤ 2016-12-31): 78,589
@@ -247,8 +252,8 @@ None
 ### 7. Association Rules
 |   min_support |   n_itemsets_apriori |   n_itemsets_fpgrowth |   n_rules |   time_apriori_s |   time_fpgrowth_s | apriori_eq_fpgrowth   |
 |--------------:|---------------------:|----------------------:|----------:|-----------------:|------------------:|:----------------------|
-|          0.02 |                 2275 |                  2275 |     39914 |             0.57 |              0.28 | True                  |
-|          0.05 |                  819 |                   819 |      8674 |             0.18 |              0.21 | True                  |
+|          0.02 |                 2275 |                  2275 |     39914 |             0.56 |              0.27 | True                  |
+|          0.05 |                  819 |                   819 |      8674 |             0.18 |              0.22 | True                  |
 |          0.1  |                  297 |                   297 |      1814 |             0.06 |              0.19 | True                  |
 
 - General rules: 960
@@ -290,6 +295,15 @@ None
 - Used by: cancellation model (segment_id as feature), deposit study (matching variable), elasticity (segment × price)
 
 ### 10. Figures
+- `outputs/figures/seg_01_k_selection.png`
+- `outputs/figures/seg_02_pca_clusters.png`
+- `outputs/figures/seg_03_segment_profiles.png`
+- `outputs/figures/seg_04_segment_value.png`
+- `outputs/figures/seg_05_segments_vs_market.png`
+- `outputs/figures/seg_06_rfm_tiers.png`
+- `outputs/figures/rules_01_support_sweep.png`
+- `outputs/figures/rules_02_rule_scatter.png`
+- `outputs/figures/rules_03_package_network.png`
 
 ### 11. Deviations and Notes
 None
