@@ -1,0 +1,55 @@
+{
+  "final_model": "random_forest",
+  "features": [
+    "lead_time",
+    "stays_in_weekend_nights",
+    "stays_in_week_nights",
+    "total_nights",
+    "adults",
+    "children",
+    "babies",
+    "total_guests",
+    "weekend_share",
+    "adr",
+    "is_repeated_guest",
+    "previous_cancellations",
+    "previous_bookings_not_canceled",
+    "prior_cancel_rate",
+    "has_history",
+    "required_car_parking_spaces",
+    "total_of_special_requests",
+    "is_family",
+    "has_agent",
+    "has_company",
+    "month_sin",
+    "month_cos",
+    "hotel",
+    "meal",
+    "market_segment",
+    "distribution_channel",
+    "reserved_room_type",
+    "deposit_type",
+    "customer_type",
+    "season",
+    "agent",
+    "segment_id"
+  ],
+  "thresholds": {
+    "t_medium": 0.28,
+    "t_high": 0.42
+  },
+  "costs": {
+    "recovery": 0.3,
+    "friction": 0.15,
+    "strict_friction": 0.3
+  },
+  "test_metrics": {
+    "roc_auc": 0.8371477614437455,
+    "pr_auc": 0.7936211029322044,
+    "brier": 0.1619300379997957,
+    "ece": 0.05550129962713388,
+    "test_value": 1014336.4845
+  },
+  "git_hash": "d19c96f",
+  "saved_utc": "2026-12-25T17:54:04.804118+00:00"
+}

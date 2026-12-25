@@ -1,0 +1,24 @@
+{
+  "chosen": "lightgbm",
+  "features": [
+    "lead_time",
+    "nights",
+    "weekend_share",
+    "adults",
+    "children",
+    "room_rate",
+    "month_sin",
+    "month_cos",
+    "resort",
+    "channel_online_agent",
+    "channel_offline_agent",
+    "channel_group",
+    "channel_direct",
+    "channel_corporate",
+    "channel_other"
+  ],
+  "test_auc": 0.7102775514927604,
+  "auc_with_advance_paid": 0.7745434249300397,
+  "git_hash": "d19c96f",
+  "saved_utc": "2026-12-25T17:54:04.807418+00:00"
+}
