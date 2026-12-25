@@ -1,0 +1,11 @@
+booking_id,hotel,split,is_canceled,p_cal,risk_band,action,reason_1,reason_2,reason_3
+10745,Resort Hotel,test,1,0.48333333333333334,high,Ask for an advance or offer a free date change,Booked 63 days ahead,Agent: 240,Booked via: Online TA
+10746,Resort Hotel,test,1,0.7398373983739838,high,Ask for an advance or offer a free date change,Special requests: 0,Booked via: Online TA,Booked 94 days ahead
+10749,Resort Hotel,test,1,0.7638888888888888,high,Ask for an advance or offer a free date change,Special requests: 0,Booked via: Online TA,Booked 69 days ahead
+10750,Resort Hotel,test,1,0.6901041666666666,high,Ask for an advance or offer a free date change,Special requests: 0,Booked 177 days ahead,Agent: 240
+10747,Resort Hotel,test,1,0.3415841584158416,medium,Reconfirmation message 7 days before arrival,Agent: 240,Booked via: Online TA,Parking requested: 0
+10760,Resort Hotel,test,1,0.3415841584158416,medium,Reconfirmation message 7 days before arrival,Special requests: 0,Booked via: Online TA,weekend_share: 1.0
+10761,Resort Hotel,test,1,0.3415841584158416,medium,Reconfirmation message 7 days before arrival,Special requests: 0,Booked via: Online TA,weekend_share: 1.0
+10748,Resort Hotel,test,1,0.21276595744680848,low,Standard confirmation,Booked 48 days ahead,Special requests: 0,Parking requested: 0
+10753,Resort Hotel,test,1,0.07483870967741935,low,Standard confirmation,Special requests: 0,Booked via: Online TA,Parking requested: 0
+10777,Resort Hotel,test,1,0.21276595744680848,low,Standard confirmation,Special requests: 0,Booked via: Online TA,Booked 26 days ahead

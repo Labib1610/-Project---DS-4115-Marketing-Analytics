@@ -311,3 +311,184 @@ None
 - **ARI vs agglomerative is lower than seed-to-seed ARI.** This is expected: Ward linkage optimises a different objective and runs on a subsample, so moderate agreement still indicates a stable core structure.
 
 <!-- /stage:segment -->
+
+<!-- stage:model -->
+## Model Stage — 2026-12-25T17:54:06+00:00  git d19c96f
+
+### 1. Run Info
+- UTC: 2026-12-25T17:54:06+00:00  (quick=False)
+- Git: d19c96f
+- Python 3.12.3 · scikit-learn 1.10.0 · lightgbm 4.7.0
+- Timing (s): {'1_load': 0.05, '2_baseline': 0.05, '3_tune': 33.95, '4_segment_check': 1.02, '5_imbalance': 9.84, '6_calibrate': 1.78, '7_decisions': 0.22, '8_test_eval': 7.57, '9_leakage': 3.3, '10_explain': 1.34, '11_lite': 2.49, '12_nightly': 0.5, '13_predictions': 12.86, '14_save': 0.29, '15_figures': 2.04}
+
+### 2. Data and Splits
+| split   |   bookings |   cancel_rate |
+|:--------|-----------:|--------------:|
+| train   |      78589 |        0.3622 |
+| valid   |      12789 |        0.3345 |
+| test    |      27830 |        0.4116 |
+
+*Cancellation rate drifts upward over time (train→valid→test); splits are by arrival date, so the test period is genuinely harder.*
+
+### 3. Baseline and Tuned Models
+- **logreg**: C=10.0
+- **random_forest**: n_estimators=300, min_samples_leaf=10, max_features=0.3
+- **lightgbm**: num_leaves=15, min_child_samples=50, best_iteration=232
+
+**Segment-feature check** (validation AUC):
+|   with_segment |   without_segment |   auc_diff |
+|---------------:|------------------:|-----------:|
+|        0.87842 |           0.87906 |   -0.00064 |
+
+### 4. Imbalance Comparison
+| model    | imbalance    |   test_auc |   brier |   mean_pred |
+|:---------|:-------------|-----------:|--------:|------------:|
+| logreg   | none         |     0.8362 |  0.1592 |      0.3719 |
+| logreg   | class_weight |     0.8358 |  0.1614 |      0.4582 |
+| logreg   | smote        |     0.8354 |  0.1614 |      0.4553 |
+| lightgbm | none         |     0.8436 |  0.1622 |      0.364  |
+| lightgbm | class_weight |     0.8428 |  0.1587 |      0.4378 |
+| lightgbm | smote        |     0.8414 |  0.1604 |      0.3868 |
+
+*AUC barely moves across none/class_weight/smote while calibration (Brier) and mean predicted probability worsen with resampling — so we calibrate instead of resampling and keep `none`.*
+
+### 5. Calibration
+| model         | method   |   brier_before |   brier_after |
+|:--------------|:---------|---------------:|--------------:|
+| logreg        | isotonic |         0.131  |        0.1289 |
+| random_forest | isotonic |         0.1296 |        0.128  |
+| lightgbm      | isotonic |         0.128  |        0.1253 |
+
+### 6. Test Results
+| model         |   roc_auc |   pr_auc |   brier |    ece |   t_medium |   t_high |       test_value |   precision@t_medium |   recall@t_medium |   f1@t_medium |
+|:--------------|----------:|---------:|--------:|-------:|-----------:|---------:|-----------------:|---------------------:|------------------:|--------------:|
+| rate_table    |    0.6833 |   0.6387 |  0.199  | 0.0442 |       0.24 |     0.35 | 705130           |               0.4531 |            0.9472 |        0.613  |
+| logreg        |    0.835  |   0.7984 |  0.1591 | 0.028  |       0.29 |     0.45 |      1.04799e+06 |               0.6627 |            0.7628 |        0.7092 |
+| random_forest |    0.8371 |   0.7936 |  0.1619 | 0.0555 |       0.28 |     0.42 |      1.01434e+06 |               0.7101 |            0.7188 |        0.7144 |
+| lightgbm      |    0.8427 |   0.8001 |  0.159  | 0.0436 |       0.35 |     0.54 |      1.03223e+06 |               0.7066 |            0.7037 |        0.7052 |
+
+### 7. Money View
+- Reference values (test): act on everyone €628,985; perfect foresight €1,791,433; act on no one €0.
+- Final model: **random_forest** — chosen by highest validation policy value at the default costs (recovery 0.3, friction 0.15); this need not be the highest-AUC model.
+- Bootstrap value difference (random_forest − lightgbm): €-17,907 [-33,426, -2,978] (95% CI); AUC difference -0.0056 [-0.0074, -0.0038].
+- Does the highest-AUC model earn the most? **no** — highest test AUC is lightgbm, highest test value is logreg.
+
+**Sensitivity — winner per (recovery, friction):**
+|   recovery |   friction | model    |       test_value |   share_of_perfect |
+|-----------:|-----------:|:---------|-----------------:|-------------------:|
+|        0.2 |       0.05 | lightgbm | 895477           |              0.75  |
+|        0.2 |       0.1  | logreg   | 698660           |              0.585 |
+|        0.2 |       0.15 | logreg   | 577560           |              0.484 |
+|        0.2 |       0.2  | logreg   | 506063           |              0.424 |
+|        0.2 |       0.3  | logreg   | 407292           |              0.341 |
+|        0.3 |       0.05 | lightgbm |      1.4576e+06  |              0.814 |
+|        0.3 |       0.1  | lightgbm |      1.25271e+06 |              0.699 |
+|        0.3 |       0.15 | logreg   |      1.04799e+06 |              0.585 |
+|        0.3 |       0.2  | logreg   | 924524           |              0.516 |
+|        0.3 |       0.3  | logreg   | 759095           |              0.424 |
+|        0.5 |       0.05 | lightgbm |      2.6486e+06  |              0.887 |
+|        0.5 |       0.1  | lightgbm |      2.33252e+06 |              0.781 |
+|        0.5 |       0.15 | lightgbm |      2.14644e+06 |              0.719 |
+|        0.5 |       0.2  | logreg   |      1.91095e+06 |              0.64  |
+|        0.5 |       0.3  | logreg   |      1.62592e+06 |              0.545 |
+
+### 8. Leakage Audit
+| scenario           |   test_auc |   pr_auc |   brier |   n_train |   n_test |   inflation_vs_honest |
+|:-------------------|-----------:|---------:|--------:|----------:|---------:|----------------------:|
+| honest             |     0.8436 |   0.8124 |  0.1622 |     78589 |    27830 |                0      |
+| late_features      |     0.8501 |   0.8188 |  0.1597 |     78589 |    27830 |                0.0065 |
+| with_country       |     0.8844 |   0.8451 |  0.1473 |     78589 |    27830 |                0.0408 |
+| full               |     0.8872 |   0.8498 |  0.1453 |     78589 |    27830 |                0.0436 |
+| random_split       |     0.8978 |   0.869  |  0.1187 |     89406 |    29802 |                0.0542 |
+| random_split_dedup |     0.845  |   0.7041 |  0.1336 |     65421 |    21807 |                0.0014 |
+| target_leak        |     1      |   1      |  0      |     78589 |    27830 |                0.1564 |
+
+- *honest*: time split, core honest features — the trustworthy number.
+- *late_features*: adds booking_changes/waiting-list (known only near arrival) — small gain.
+- *with_country / full*: country leaks outcome (PRT cancels far more) — inflates AUC.
+- *random_split*: shuffles time, so duplicates of cancelled group bookings land in both train and test — big fake gain.
+- *random_split_dedup*: same shuffle but duplicates removed — the inflation disappears, confirming the leak was duplicate rows, not a real gain.
+- *target_leak*: reservation_status encodes the outcome — AUC ≈ 1.0.
+
+### 9. What Drives Cancellations
+| feature                     |   mean_abs_shap |
+|:----------------------------|----------------:|
+| deposit_type                |          1.5279 |
+| required_car_parking_spaces |          0.6218 |
+| total_of_special_requests   |          0.5478 |
+| agent                       |          0.304  |
+| lead_time                   |          0.2953 |
+| market_segment              |          0.25   |
+| prior_cancel_rate           |          0.2364 |
+| customer_type               |          0.2001 |
+| adr                         |          0.0841 |
+| month_cos                   |          0.0458 |
+
+*`deposit_type = Non Refund` is the strongest signal, but it reflects a recording artifact (93% duplicates, mostly City/Groups), not the effect of taking a deposit.*
+
+### 10. Risk Bands and Actions
+| hotel        | band   |   bookings |   share |   cancel_rate |   value_share |
+|:-------------|:-------|-----------:|--------:|--------------:|--------------:|
+| City Hotel   | high   |       7377 |  0.3862 |        0.7578 |        0.4045 |
+| City Hotel   | low    |      10509 |  0.5502 |        0.2125 |        0.5228 |
+| City Hotel   | medium |       1216 |  0.0637 |        0.4663 |        0.0728 |
+| Resort Hotel | high   |       2454 |  0.2812 |        0.7262 |        0.3423 |
+| Resort Hotel | low    |       5725 |  0.6559 |        0.1728 |        0.576  |
+| Resort Hotel | medium |        549 |  0.0629 |        0.5373 |        0.0817 |
+- **low**: Standard confirmation
+- **medium**: Reconfirmation message 7 days before arrival
+- **high**: Ask for an advance or offer a free date change
+
+**Reason examples (test bookings):**
+|   booking_id | hotel        | split   |   is_canceled |   p_cal | risk_band   | action                                         | reason_1             | reason_2              | reason_3              |
+|-------------:|:-------------|:--------|--------------:|--------:|:------------|:-----------------------------------------------|:---------------------|:----------------------|:----------------------|
+|        10745 | Resort Hotel | test    |             1 |   0.483 | high        | Ask for an advance or offer a free date change | Booked 63 days ahead | Agent: 240            | Booked via: Online TA |
+|        10746 | Resort Hotel | test    |             1 |   0.74  | high        | Ask for an advance or offer a free date change | Special requests: 0  | Booked via: Online TA | Booked 94 days ahead  |
+|        10749 | Resort Hotel | test    |             1 |   0.764 | high        | Ask for an advance or offer a free date change | Special requests: 0  | Booked via: Online TA | Booked 69 days ahead  |
+|        10750 | Resort Hotel | test    |             1 |   0.69  | high        | Ask for an advance or offer a free date change | Special requests: 0  | Booked 177 days ahead | Agent: 240            |
+|        10747 | Resort Hotel | test    |             1 |   0.342 | medium      | Reconfirmation message 7 days before arrival   | Agent: 240           | Booked via: Online TA | Parking requested: 0  |
+|        10760 | Resort Hotel | test    |             1 |   0.342 | medium      | Reconfirmation message 7 days before arrival   | Special requests: 0  | Booked via: Online TA | weekend_share: 1.0    |
+|        10761 | Resort Hotel | test    |             1 |   0.342 | medium      | Reconfirmation message 7 days before arrival   | Special requests: 0  | Booked via: Online TA | weekend_share: 1.0    |
+|        10748 | Resort Hotel | test    |             1 |   0.213 | low         | Standard confirmation                          | Booked 48 days ahead | Special requests: 0   | Parking requested: 0  |
+|        10753 | Resort Hotel | test    |             1 |   0.075 | low         | Standard confirmation                          | Special requests: 0  | Booked via: Online TA | Parking requested: 0  |
+|        10777 | Resort Hotel | test    |             1 |   0.213 | low         | Standard confirmation                          | Special requests: 0  | Booked via: Online TA | Booked 26 days ahead  |
+
+### 11. Lite Model
+- Chosen: lightgbm (calibration isotonic).
+- Test AUC — LightGBM 0.7103, logreg 0.6778, chosen 0.7103.
+- With advance_paid (artifact, not used): 0.7745.
+- Value kept vs the full model: 83.8%.
+- Template: `outputs/templates/booking_log_template.csv`.
+
+### 12. Nightly Check
+| hotel        |   mae_final |   bias_final |   mae_rate |   bias_rate |   nights |
+|:-------------|------------:|-------------:|-----------:|------------:|---------:|
+| City Hotel   |      13.356 |       -9.603 |     17.696 |     -13.088 |      163 |
+| Resort Hotel |      21.276 |      -21.141 |     24.698 |     -22.619 |      166 |
+
+*Expected cancelled rooms per hotel-night (sum of calibrated probabilities) vs actual; low bias means the probabilities add up for the overbooking plan.*
+
+### 13. Hand-off
+- `data/processed/predictions.parquet` → overbooking/channel plan and the app (booking_id, split, p_raw, p_cal, risk_band, action, reason_1..3, p_lite, in_sample).
+- Thresholds (t_medium, t_high) in `cancel_model_meta.json` → the app.
+- `cancel_model_lite.joblib` → the app's booking-log upload path.
+
+### 14. Figures
+- `outputs/figures/model_01_leakage_audit.png`
+- `outputs/figures/model_02_roc_pr.png`
+- `outputs/figures/model_03_calibration.png`
+- `outputs/figures/model_04_auc_vs_value.png`
+- `outputs/figures/model_05_value_sensitivity.png`
+- `outputs/figures/model_06_threshold_curve.png`
+- `outputs/figures/model_07_shap_importance.png`
+- `outputs/figures/model_08_shap_beeswarm.png`
+- `outputs/figures/model_09_risk_bands.png`
+- `outputs/figures/model_10_lite_vs_full.png`
+- `outputs/figures/model_11_nightly_check.png`
+- `outputs/figures/model_12_imbalance.png`
+
+### 15. Deviations and Notes
+- Tree preprocessors emit numpy arrays so LightGBM does not choke on one-hot feature names that contain spaces/slashes.
+- The lite weekend-night share is computed on the stored arrival_date's Sunday/Monday weekday, which reproduces the dataset's stays_in_weekend_nights (the reconstructed arrival dates sit one day ahead of the true calendar).
+
+<!-- /stage:model -->

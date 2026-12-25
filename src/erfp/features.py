@@ -88,7 +88,7 @@ _WEEKEND_WEEKDAYS = (6, 0)
 
 def _weekend_share_from_dates(arrival: pd.Series, nights: np.ndarray) -> np.ndarray:
     """Return weekend-night share per stay from arrival dates and night counts (vectorised)."""
-    w0 = pd.DatetimeIndex(arrival).weekday.to_numpy()
+    w0 = pd.DatetimeIndex(arrival).day_of_week.to_numpy()
     nights = nights.astype(int)
     safe = np.where(nights > 0, nights, 1)
     days = np.arange(7)

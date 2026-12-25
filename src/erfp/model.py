@@ -394,6 +394,33 @@ def _unwrap(model):
     return model
 
 
+def _transform_named(prep, X_sample):
+    """Return (feature names, transformed numpy matrix) for a fitted preprocessor."""
+    Xt = prep.transform(X_sample)
+    if isinstance(Xt, pd.DataFrame):
+        return list(Xt.columns), Xt.to_numpy()
+    return list(prep.get_feature_names_out()), np.asarray(Xt)
+
+
+def _shap_values(clf, Xt_vals, shap) -> np.ndarray:
+    """Per-feature SHAP values (n, n_features); LightGBM uses its fast native pred_contrib."""
+    if isinstance(clf, LGBMClassifier):
+        contrib = np.asarray(clf.predict(Xt_vals, pred_contrib=True))
+        return contrib[:, :-1]                      # drop the expected-value column
+    if isinstance(clf, LogisticRegression):
+        sv = shap.LinearExplainer(clf, Xt_vals).shap_values(Xt_vals)
+    else:
+        # approximate (Saabas) SHAP is a single O(depth) pass per tree, so deep
+        # random forests stay tractable on tens of thousands of rows; the ranking
+        # of risk-raising features (all we need for reasons) is preserved.
+        explainer = shap.TreeExplainer(clf, feature_perturbation="tree_path_dependent")
+        sv = explainer.shap_values(Xt_vals, check_additivity=False, approximate=True)
+    sv = np.asarray(sv)
+    if sv.ndim == 3:
+        sv = sv[:, :, 1]
+    return sv
+
+
 def explain(model, X_sample: pd.DataFrame, raw_sample: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return (global importance per original column, per-row SHAP values per original column)."""
     import shap
@@ -401,24 +428,11 @@ def explain(model, X_sample: pd.DataFrame, raw_sample: pd.DataFrame) -> tuple[pd
     pipe = _unwrap(model)
     prep = pipe[:-1]
     clf = pipe[-1]
-    Xt = prep.transform(X_sample)
-    if not isinstance(Xt, pd.DataFrame):
-        names = prep.get_feature_names_out()
-        Xt = pd.DataFrame(Xt, columns=list(names), index=X_sample.index)
+    names, Xt_vals = _transform_named(prep, X_sample)
     originals = feature_columns()
-
-    if isinstance(clf, LogisticRegression):
-        explainer = shap.LinearExplainer(clf, Xt)
-        sv = explainer.shap_values(Xt)
-    else:
-        explainer = shap.TreeExplainer(clf)
-        sv = explainer.shap_values(Xt)
-    sv = np.asarray(sv)
-    if sv.ndim == 3:            # (n, features, classes) -> positive class
-        sv = sv[:, :, 1]
-
-    shap_df = pd.DataFrame(sv, columns=list(Xt.columns), index=raw_sample.index)
-    mapping = {c: map_to_original(c, originals) for c in Xt.columns}
+    sv = _shap_values(clf, Xt_vals, shap)
+    shap_df = pd.DataFrame(sv, columns=names, index=raw_sample.index)
+    mapping = {c: map_to_original(c, originals) for c in names}
     per_row = shap_df.T.groupby(mapping).sum().T           # columns = original cols
     per_row = per_row.reindex(columns=[c for c in originals if c in per_row.columns])
 
@@ -428,6 +442,26 @@ def explain(model, X_sample: pd.DataFrame, raw_sample: pd.DataFrame) -> tuple[pd
         .rename(columns={"index": "feature"})
     )
     return global_imp, per_row
+
+
+def _clean_feature_name(name: str) -> str:
+    """Strip transformer prefixes (num__, cat__, hc_x__) for readable labels."""
+    for sep in ("__",):
+        if sep in name:
+            name = name.split(sep, 1)[1]
+    return name
+
+
+def shap_detailed(model, X_sample: pd.DataFrame) -> tuple[np.ndarray, pd.DataFrame]:
+    """Return (per-feature SHAP matrix, transformed feature frame with readable names) for a beeswarm."""
+    import shap
+    pipe = _unwrap(model)
+    prep, clf = pipe[:-1], pipe[-1]
+    names, Xt_vals = _transform_named(prep, X_sample)
+    sv = _shap_values(clf, Xt_vals, shap)
+    Xt = pd.DataFrame(Xt_vals, columns=[_clean_feature_name(c) for c in names],
+                      index=X_sample.index)
+    return sv, Xt
 
 
 def reason_text(shap_row: pd.Series, raw_row: pd.Series, n: int) -> list[str]:
@@ -461,3 +495,177 @@ def save_model(model, meta: dict, path: Path) -> None:
     with open(meta_path, "w") as fh:
         json.dump(meta, fh, indent=2, default=str)
     _log.info("Saved model %s and meta %s", path, meta_path)
+
+
+# ---------------------------------------------------------------------------
+# Orchestration helpers (keep pipeline thin)
+# ---------------------------------------------------------------------------
+
+def segment_feature_check(df: pd.DataFrame, masks: dict, lgb_params: dict) -> pd.DataFrame:
+    """Refit the best LightGBM with and without segment_id; report validation AUC difference."""
+    target, seed = _target(), _seed()
+    fs = _model_cfg()["feature_set"]
+    tr, va = masks["train"], masks["valid"]
+    yva = df.loc[va, target].to_numpy()
+    out = {}
+    for with_seg in (True, False):
+        extra = ["segment_id"] if with_seg else None
+        prep = build_preprocessor(fs, "tree", extra_categorical=extra)
+        prep.set_output(transform="default")
+        prep.fit(df.loc[tr], df.loc[tr, target])
+        clf = LGBMClassifier(**lgb_params, n_jobs=-1, random_state=seed, verbose=-1)
+        clf.fit(prep.transform(df.loc[tr]), df.loc[tr, target].to_numpy())
+        auc = float(roc_auc_score(yva, clf.predict_proba(prep.transform(df.loc[va]))[:, 1]))
+        out["with_segment" if with_seg else "without_segment"] = auc
+    out["auc_diff"] = out["with_segment"] - out["without_segment"]
+    return pd.DataFrame([out])
+
+
+def imbalance_comparison(df: pd.DataFrame, masks: dict, params_by_model: dict) -> pd.DataFrame:
+    """Compare none/class_weight/smote for logreg and lightgbm: test AUC, Brier, mean predicted prob."""
+    target = _target()
+    tr, te = masks["train"], masks["test"]
+    yte = df.loc[te, target].to_numpy()
+    rows = []
+    for name in ("logreg", "lightgbm"):
+        for method in _model_cfg()["imbalance_methods"]:
+            pipe = make_estimator(name, params_by_model[name], method)
+            pipe.fit(df.loc[tr], df.loc[tr, target].to_numpy())
+            pt = pipe.predict_proba(df.loc[te])[:, 1]
+            rows.append({
+                "model": name, "imbalance": method,
+                "test_auc": float(roc_auc_score(yte, pt)),
+                "brier": float(brier_score_loss(yte, pt)),
+                "mean_pred": float(pt.mean()),
+            })
+    return pd.DataFrame(rows)
+
+
+def nightly_check(df: pd.DataFrame, masks: dict, p_final_all, p_rate_all) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Per hotel-night (test period): expected cancelled rooms (sum of p) vs actual; MAE and bias."""
+    from erfp.occupancy import expand_nights
+    te = masks["test"]
+    test_df = df.loc[te].copy()
+    test_df["p_final"] = np.asarray(p_final_all)[te]
+    test_df["p_rate"] = np.asarray(p_rate_all)[te]
+    exp = expand_nights(test_df, stayed_only=False,
+                        extra_cols=["p_final", "p_rate", "is_canceled"])
+    nightly = (
+        exp.groupby(["hotel", "date"], observed=True)
+        .agg(expected_final=("p_final", "sum"),
+             expected_rate=("p_rate", "sum"),
+             actual=("is_canceled", "sum"))
+        .reset_index()
+    )
+    rows = []
+    for hotel, g in nightly.groupby("hotel", observed=True):
+        rows.append({
+            "hotel": hotel,
+            "mae_final": float((g["expected_final"] - g["actual"]).abs().mean()),
+            "bias_final": float((g["expected_final"] - g["actual"]).mean()),
+            "mae_rate": float((g["expected_rate"] - g["actual"]).abs().mean()),
+            "bias_rate": float((g["expected_rate"] - g["actual"]).mean()),
+            "nights": int(len(g)),
+        })
+    return pd.DataFrame(rows), nightly
+
+
+def reasons_frame(model, df_rows: pd.DataFrame, n: int) -> pd.DataFrame:
+    """Return reason_1..reason_n columns for df_rows using the final model's SHAP values."""
+    _, per_row = explain(model, df_rows, df_rows)
+    reasons = [reason_text(per_row.iloc[i], df_rows.iloc[i], n) for i in range(len(df_rows))]
+    cols = {f"reason_{j + 1}": [r[j] if j < len(r) else "" for r in reasons] for j in range(n)}
+    return pd.DataFrame(cols, index=df_rows.index)
+
+
+def _lite_advance_paid(df: pd.DataFrame) -> np.ndarray:
+    """Dataset analogue of advance_paid: the Non-Refund recording artifact (ablation only)."""
+    return (df["deposit_type"].astype(str) == "Non Refund").astype(int).to_numpy()
+
+
+def train_lite(df: pd.DataFrame, masks: dict, quick: bool = False) -> dict:
+    """Train the lite model (LightGBM vs logistic regression on booking-log fields), calibrate on
+    valid, keep the better by validation decision value; also run the advance_paid ablation."""
+    from sklearn.preprocessing import StandardScaler
+    from erfp.features import lite_frame
+    from erfp.decision import best_threshold, policy_value, threshold_grid
+
+    cfg = load_config()
+    dcfg = cfg["decision"]
+    seed = _seed()
+    target = _target()
+    grids = cfg["model"]["quick_tuning" if quick else "tuning"]
+    tgrid = threshold_grid()
+    rec, fri = dcfg["recovery"], dcfg["friction"]
+
+    Xl = lite_frame(df)
+    y = df[target].to_numpy()
+    value = df[dcfg["value_column"]].to_numpy()
+    tr, va, te = masks["train"], masks["valid"], masks["test"]
+    Xtr, Xva = Xl.loc[tr], Xl.loc[va]
+    ytr, yva, yte = y[tr], y[va], y[te]
+
+    # LightGBM over the grid (early stopping on valid)
+    best_lgb, best_lgb_auc = None, -np.inf
+    for combo in _expand_grid("lightgbm", grids["lightgbm"]):
+        clf = LGBMClassifier(
+            num_leaves=combo["num_leaves"], min_child_samples=combo["min_child_samples"],
+            learning_rate=combo["learning_rate"], n_estimators=combo["n_estimators"],
+            n_jobs=-1, random_state=seed, verbose=-1,
+        )
+        clf.fit(Xtr, ytr, eval_set=[(Xva, yva)], eval_metric="auc",
+                callbacks=[early_stopping(grids["lightgbm"]["early_stopping_rounds"]), log_evaluation(0)])
+        auc = roc_auc_score(yva, clf.predict_proba(Xva)[:, 1])
+        if auc > best_lgb_auc:
+            best_lgb, best_lgb_auc = clf, auc
+
+    # Logistic regression over the C grid (scaled)
+    best_lr, best_lr_auc = None, -np.inf
+    for C in grids["logreg"]["C"]:
+        lr = SkPipeline([("scale", StandardScaler()),
+                         ("clf", LogisticRegression(C=C, max_iter=2000, random_state=seed))])
+        lr.fit(Xtr, ytr)
+        auc = roc_auc_score(yva, lr.predict_proba(Xva)[:, 1])
+        if auc > best_lr_auc:
+            best_lr, best_lr_auc = lr, auc
+
+    # Choose the better by validation decision value
+    candidates = {"lightgbm": best_lgb, "logreg": best_lr}
+    val_value = {}
+    for name, mdl in candidates.items():
+        pv = mdl.predict_proba(Xva)[:, 1]
+        t, _ = best_threshold(pv, yva, value[va], rec, fri, tgrid)
+        val_value[name] = policy_value(pv, yva, value[va], t, rec, fri)
+    chosen_name = max(val_value, key=val_value.get)
+    chosen = candidates[chosen_name]
+
+    # Calibrate the chosen model on valid (lower-Brier method)
+    best_cal, best_brier, best_method = None, np.inf, None
+    for method in cfg["model"]["calibration_methods"]:
+        c = calibrate(chosen, Xva, yva, method)
+        b = brier_score_loss(yva, c.predict_proba(Xva)[:, 1])
+        if b < best_brier:
+            best_cal, best_brier, best_method = c, b, method
+
+    p_lite_all = best_cal.predict_proba(Xl)[:, 1]
+    auc_lgb = float(roc_auc_score(yte, best_lgb.predict_proba(Xl.loc[te])[:, 1]))
+    auc_lr = float(roc_auc_score(yte, best_lr.predict_proba(Xl.loc[te])[:, 1]))
+
+    # Ablation: lite LightGBM WITH advance_paid (artifact, not saved/used)
+    Xl_ab = Xl.copy()
+    Xl_ab["advance_paid"] = _lite_advance_paid(df)
+    ab = LGBMClassifier(**{k: best_lgb.get_params()[k] for k in
+                           ["num_leaves", "min_child_samples", "learning_rate", "n_estimators"]},
+                        n_jobs=-1, random_state=seed, verbose=-1)
+    ab.fit(Xl_ab.loc[tr], ytr, eval_set=[(Xl_ab.loc[va], yva)], eval_metric="auc",
+           callbacks=[early_stopping(grids["lightgbm"]["early_stopping_rounds"]), log_evaluation(0)])
+    auc_ab = float(roc_auc_score(yte, ab.predict_proba(Xl_ab.loc[te])[:, 1]))
+
+    info = {
+        "chosen": chosen_name, "calibration": best_method,
+        "auc_lightgbm": auc_lgb, "auc_logreg": auc_lr,
+        "auc_chosen": auc_lgb if chosen_name == "lightgbm" else auc_lr,
+        "auc_with_advance_paid": auc_ab,
+        "features": list(Xl.columns),
+    }
+    return {"model": best_cal, "p_lite_all": p_lite_all, "info": info}

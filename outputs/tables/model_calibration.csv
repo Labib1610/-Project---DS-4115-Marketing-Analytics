@@ -1,0 +1,4 @@
+model,method,brier_before,brier_after
+logreg,isotonic,0.131,0.1289
+random_forest,isotonic,0.1296,0.128
+lightgbm,isotonic,0.128,0.1253

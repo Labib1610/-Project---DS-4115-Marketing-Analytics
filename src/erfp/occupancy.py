@@ -10,8 +10,14 @@ from erfp.config import get_logger, load_config
 _log = get_logger(__name__)
 
 
-def expand_nights(df: pd.DataFrame, stayed_only: bool = False) -> pd.DataFrame:
-    """Expand each booking into one row per night; vectorised via np.repeat."""
+def expand_nights(
+    df: pd.DataFrame, stayed_only: bool = False, extra_cols: list[str] | None = None
+) -> pd.DataFrame:
+    """Expand each booking into one row per night; vectorised via np.repeat.
+
+    extra_cols carries additional per-booking columns through to each night row.
+    """
+    extra_cols = extra_cols or []
     if stayed_only:
         src = df[df["is_canceled"] == 0].copy()
     else:
@@ -19,7 +25,7 @@ def expand_nights(df: pd.DataFrame, stayed_only: bool = False) -> pd.DataFrame:
 
     src = src[src["total_nights"] > 0].reset_index(drop=True)
     if len(src) == 0:
-        return pd.DataFrame(columns=["hotel", "date", "adr", "is_canceled"])
+        return pd.DataFrame(columns=["hotel", "date", "adr", "is_canceled"] + list(extra_cols))
 
     nights = src["total_nights"].to_numpy()
     total = int(nights.sum())
@@ -31,12 +37,15 @@ def expand_nights(df: pd.DataFrame, stayed_only: bool = False) -> pd.DataFrame:
     base_dates = src["arrival_date"].to_numpy(dtype="datetime64[D]")
     dates = base_dates[idx_rep] + offsets.astype("timedelta64[D]")
 
-    result = pd.DataFrame({
+    data = {
         "hotel": src["hotel"].to_numpy()[idx_rep],
         "date": dates,
         "adr": src["adr"].to_numpy()[idx_rep],
         "is_canceled": src["is_canceled"].to_numpy()[idx_rep],
-    })
+    }
+    for col in extra_cols:
+        data[col] = src[col].to_numpy()[idx_rep]
+    result = pd.DataFrame(data)
     _log.info("expand_nights: %d booking-nights (stayed_only=%s)", len(result), stayed_only)
     return result
 

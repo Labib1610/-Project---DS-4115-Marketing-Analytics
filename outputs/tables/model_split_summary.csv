@@ -1,0 +1,4 @@
+split,bookings,cancel_rate
+train,78589,0.3622
+valid,12789,0.3345
+test,27830,0.4116

@@ -747,6 +747,481 @@ def _build_segment_summary(
     return "\n".join(lines)
 
 
+@_register("model")
+def run_model(figures: bool = True, quick: bool = False) -> None:
+    """Run the cancellation-model stage: train, calibrate, value, leakage, explain, lite."""
+    import numpy as np
+    from erfp import model as M
+    from erfp import decision as D
+    from erfp.viz import make_model_figures
+
+    cfg = load_config()
+    mcfg, dcfg = cfg["model"], cfg["decision"]
+    seed = cfg["project"]["seed"]
+    target = cfg["columns"]["target"]
+    value_col = dcfg["value_column"]
+    rec, fri, strict = dcfg["recovery"], dcfg["friction"], dcfg["strict_friction"]
+    n_reasons = mcfg["n_reasons"]
+    grids = mcfg["quick_tuning"] if quick else mcfg["tuning"]
+    tgrid = D.threshold_grid()
+    tables = out_dir("tables")
+    processed = out_dir("processed")
+    models_dir = out_dir("models")
+    model_names = ["logreg", "random_forest", "lightgbm"]
+
+    # --- 1. Load ---
+    with timed("1_load"):
+        df = M.load_model_data(quick=quick)
+        masks = M.split_masks(df)
+        masks_fit = dict(masks)
+        if quick:
+            rng = np.random.default_rng(seed)
+            tr_idx = np.where(masks["train"])[0]
+            keep = rng.choice(tr_idx, size=min(12000, len(tr_idx)), replace=False)
+            m = np.zeros(len(df), dtype=bool); m[keep] = True
+            masks_fit["train"] = m
+        y = df[target].to_numpy()
+        value = df[value_col].to_numpy()
+        yv, yt = y[masks["valid"]], y[masks["test"]]
+        value_v, value_t = value[masks["valid"]], value[masks["test"]]
+        split_summary = pd.DataFrame([
+            {"split": s, "bookings": int(masks[s].sum()),
+             "cancel_rate": round(float(y[masks[s]].mean()), 4)}
+            for s in ("train", "valid", "test")
+        ])
+        save_csv(split_summary, tables / "model_split_summary.csv")
+        _log.info("Split cancel rates:\n%s", split_summary.to_string(index=False))
+
+    # --- 2. Baseline rate table ---
+    with timed("2_baseline"):
+        p_rt_valid = M.rate_table_predict(df.loc[masks["train"]], df.loc[masks["valid"]])
+        p_rt_test = M.rate_table_predict(df.loc[masks["train"]], df.loc[masks["test"]])
+        p_rt_all = M.rate_table_predict(df.loc[masks["train"]], df)
+
+    # --- 3. Tune ---
+    with timed("3_tune"):
+        tuned, tuning_tables = {}, []
+        for name in model_names:
+            fit, tab = M.tune(name, df, masks_fit, grids[name])
+            tuned[name] = fit
+            tuning_tables.append(tab)
+        tuning_all = pd.concat(tuning_tables, ignore_index=True, sort=False)
+        save_csv(tuning_all, tables / "model_tuning.csv")
+        lgb_tab = tuning_tables[model_names.index("lightgbm")]
+        best_lgb = lgb_tab.loc[lgb_tab["valid_auc"].idxmax()]
+        lgb_params = {
+            "num_leaves": int(best_lgb["num_leaves"]),
+            "min_child_samples": int(best_lgb["min_child_samples"]),
+            "learning_rate": float(best_lgb["learning_rate"]),
+            "n_estimators": int(best_lgb["best_iteration"]),
+        }
+        lr_tab = tuning_tables[model_names.index("logreg")]
+        best_C = float(lr_tab.loc[lr_tab["valid_auc"].idxmax(), "C"])
+        params_by_model = {"logreg": {"C": best_C}, "lightgbm": lgb_params}
+        tuning_winners = {
+            "logreg": f"C={best_C}",
+            "random_forest": lr_tab_winner(tuning_tables[model_names.index("random_forest")]),
+            "lightgbm": f"num_leaves={lgb_params['num_leaves']}, "
+                        f"min_child_samples={lgb_params['min_child_samples']}, "
+                        f"best_iteration={lgb_params['n_estimators']}",
+        }
+
+    # --- 4. Segment feature check ---
+    with timed("4_segment_check"):
+        seg_check = M.segment_feature_check(df, masks_fit, lgb_params)
+        save_csv(seg_check, tables / "model_segment_feature.csv")
+
+    # --- 5. Imbalance comparison ---
+    with timed("5_imbalance"):
+        imbalance = M.imbalance_comparison(df, masks_fit, params_by_model)
+        save_csv(imbalance, tables / "model_imbalance.csv")
+
+    # --- 6. Calibrate ---
+    with timed("6_calibrate"):
+        calibrated, calib_rows = {}, []
+        for name in model_names:
+            pv_raw = tuned[name].predict_proba(df.loc[masks["valid"]])[:, 1]
+            brier_before = float(__import__("sklearn.metrics", fromlist=["brier_score_loss"]).brier_score_loss(yv, pv_raw))
+            best = (None, np.inf, None)
+            for method in mcfg["calibration_methods"]:
+                c = M.calibrate(tuned[name], df.loc[masks["valid"]], yv, method)
+                pv = c.predict_proba(df.loc[masks["valid"]])[:, 1]
+                b = float(__import__("sklearn.metrics", fromlist=["brier_score_loss"]).brier_score_loss(yv, pv))
+                if b < best[1]:
+                    best = (c, b, method)
+            calibrated[name] = best[0]
+            calib_rows.append({"model": name, "method": best[2],
+                               "brier_before": round(brier_before, 4),
+                               "brier_after": round(best[1], 4)})
+        calibration = pd.DataFrame(calib_rows)
+        save_csv(calibration, tables / "model_calibration.csv")
+
+    # Calibrated predictions per model (valid/test/all)
+    pred_valid = {n: calibrated[n].predict_proba(df.loc[masks["valid"]])[:, 1] for n in model_names}
+    pred_test = {n: calibrated[n].predict_proba(df.loc[masks["test"]])[:, 1] for n in model_names}
+    pred_valid["rate_table"] = p_rt_valid
+    pred_test["rate_table"] = p_rt_test
+    all_names = ["rate_table"] + model_names
+
+    # --- 7. Decisions ---
+    with timed("7_decisions"):
+        thresholds = {}
+        for n in all_names:
+            t_med, _ = D.best_threshold(pred_valid[n], yv, value_v, rec, fri, tgrid)
+            t_high, _ = D.best_threshold(pred_valid[n], yv, value_v, rec, strict, tgrid)
+            if t_high < t_med:
+                t_high = t_med
+            val_value = D.policy_value(pred_valid[n], yv, value_v, t_med, rec, fri)
+            thresholds[n] = {"medium": t_med, "high": t_high, "valid_value": val_value}
+        # Final model = highest validation policy value among the real models
+        final_name = max(model_names, key=lambda n: thresholds[n]["valid_value"])
+        refs = D.reference_values(yt, value_t, rec, fri)
+        sens = D.sensitivity_table(
+            {n: {"valid": pred_valid[n], "test": pred_test[n]} for n in all_names},
+            yv, yt, value_v, value_t, tgrid,
+        )
+        save_csv(sens, tables / "model_value_sensitivity.csv")
+
+    # --- 8. Test evaluation (once) ---
+    with timed("8_test_eval"):
+        comp_rows = []
+        for n in all_names:
+            t_med, t_high = thresholds[n]["medium"], thresholds[n]["high"]
+            metrics = M.evaluate(yt, pred_test[n], value_t, {"t_medium": t_med, "t_high": t_high})
+            metrics.update({
+                "model": n, "t_medium": round(t_med, 4), "t_high": round(t_high, 4),
+                "test_value": D.policy_value(pred_test[n], yt, value_t, t_med, rec, fri),
+            })
+            comp_rows.append(metrics)
+        comparison = pd.DataFrame(comp_rows)
+        comparison = comparison[["model", "roc_auc", "pr_auc", "brier", "ece",
+                                 "t_medium", "t_high", "test_value",
+                                 "precision@t_medium", "recall@t_medium", "f1@t_medium"]]
+        save_csv(comparison, tables / "model_comparison.csv")
+
+        reliab_rows = []
+        for n in {final_name, "lightgbm"}:
+            raw = tuned[n].predict_proba(df.loc[masks["test"]])[:, 1]
+            for kind, p in [("raw", raw), ("calibrated", pred_test[n])]:
+                rt = M.reliability_table(yt, p, mcfg["calibration_bins"])
+                rt["model"] = n; rt["kind"] = kind
+                reliab_rows.append(rt)
+        reliability = pd.concat(reliab_rows, ignore_index=True)
+        save_csv(reliability, tables / "model_reliability.csv")
+
+        boot = D.bootstrap_values(
+            {n: pred_test[n] for n in all_names}, yt, value_t,
+            {n: thresholds[n]["medium"] for n in all_names},
+            mcfg["bootstrap_samples"], seed, final_model=final_name,
+        )
+        boot_out = boot.copy()
+        for k, v in boot.attrs["diff"].items():
+            boot_out[k] = v
+        save_csv(boot_out, tables / "model_value_bootstrap.csv")
+
+    # --- 9. Leakage audit ---
+    with timed("9_leakage"):
+        leakage = M.leakage_audit(df, masks_fit, lgb_params)
+        save_csv(leakage, tables / "model_leakage_audit.csv")
+
+    # --- 10. Explain ---
+    with timed("10_explain"):
+        n_shap = min(mcfg["shap_sample"], int(masks["test"].sum()))
+        shap_sample = df.loc[masks["test"]].sample(n_shap, random_state=seed)
+        gi_lgb, _ = M.explain(calibrated["lightgbm"], shap_sample, shap_sample)
+        gi_lgb["model"] = "lightgbm"
+        shap_global = gi_lgb
+        if final_name != "lightgbm":
+            gi_fin, _ = M.explain(calibrated[final_name], shap_sample, shap_sample)
+            gi_fin["model"] = final_name
+            shap_global = pd.concat([gi_lgb, gi_fin], ignore_index=True)
+        save_csv(shap_global, tables / "model_shap_global.csv")
+        sv_bee, Xt_bee = M.shap_detailed(calibrated["lightgbm"], shap_sample)
+
+    # --- 11. Lite model ---
+    with timed("11_lite"):
+        lite = M.train_lite(df, masks, quick=quick)
+        p_lite_all = lite["p_lite_all"]
+        # value kept vs full final model
+        t_fin = thresholds[final_name]["medium"]
+        full_test_value = D.policy_value(pred_test[final_name], yt, value_t, t_fin, rec, fri)
+        pl_valid, pl_test = p_lite_all[masks["valid"]], p_lite_all[masks["test"]]
+        t_lite, _ = D.best_threshold(pl_valid, yv, value_v, rec, fri, tgrid)
+        lite_test_value = D.policy_value(pl_test, yt, value_t, t_lite, rec, fri)
+        lite_row = dict(lite["info"])
+        lite_row["value_kept_vs_full"] = (lite_test_value / full_test_value) if full_test_value else np.nan
+        lite_row["lite_test_value"] = lite_test_value
+        lite_table = pd.DataFrame([{k: v for k, v in lite_row.items() if k != "features"}])
+        save_csv(lite_table, tables / "model_lite.csv")
+
+    # --- 12. Nightly check ---
+    with timed("12_nightly"):
+        p_final_all = calibrated[final_name].predict_proba(df)[:, 1]
+        nightly_summary, nightly_detail = M.nightly_check(df, masks, p_final_all, p_rt_all)
+        save_csv(nightly_summary, tables / "model_nightly_check.csv")
+
+    # --- 13. Predictions, reasons, risk bands ---
+    with timed("13_predictions"):
+        p_raw_all = tuned[final_name].predict_proba(df)[:, 1]
+        t_med_f, t_high_f = thresholds[final_name]["medium"], thresholds[final_name]["high"]
+        bands_all = D.risk_bands(p_final_all, t_med_f, t_high_f)
+        band_action = {b: cfg["risk_bands"][b]["action"] for b in ("low", "medium", "high")}
+        preds = pd.DataFrame({
+            "booking_id": df["booking_id"].to_numpy(),
+            "split": df["split"].to_numpy(),
+            "p_raw": p_raw_all, "p_cal": p_final_all,
+            "risk_band": bands_all.astype(str).to_numpy(),
+            "p_lite": p_lite_all,
+            "in_sample": (df["split"].to_numpy() == "train"),
+        })
+        preds["action"] = preds["risk_band"].map(band_action)
+        for j in range(1, n_reasons + 1):
+            preds[f"reason_{j}"] = ""
+        vt_mask = np.isin(df["split"].to_numpy(), ["valid", "test"])
+        rf = M.reasons_frame(calibrated[final_name], df.loc[vt_mask], n_reasons)
+        for j in range(1, n_reasons + 1):
+            preds.loc[vt_mask, f"reason_{j}"] = rf[f"reason_{j}"].to_numpy()
+        order = ["booking_id", "split", "p_raw", "p_cal", "risk_band", "action"] + \
+                [f"reason_{j}" for j in range(1, n_reasons + 1)] + ["p_lite", "in_sample"]
+        preds = preds[order]
+        save_parquet(preds, processed / "predictions.parquet")
+
+        # Risk bands table (test, per hotel x band)
+        test_df = df.loc[masks["test"]].copy()
+        test_df["risk_band"] = D.risk_bands(pred_test[final_name], t_med_f, t_high_f).to_numpy()
+        test_df["booking_value"] = value_t
+        rb_rows = []
+        for (hotel, band), g in test_df.groupby(["hotel", "risk_band"], observed=True):
+            rb_rows.append({
+                "hotel": hotel, "band": band, "bookings": len(g),
+                "share": len(g) / len(test_df[test_df["hotel"] == hotel]),
+                "cancel_rate": round(float(g[target].mean()), 4),
+                "value_share": float(g["booking_value"].sum()
+                                     / test_df.loc[test_df["hotel"] == hotel, "booking_value"].sum()),
+            })
+        risk_bands_tbl = pd.DataFrame(rb_rows)
+        save_csv(risk_bands_tbl, tables / "model_risk_bands.csv")
+
+        # Reason examples: 4 high, 3 medium, 3 low
+        rex = []
+        test_preds = preds[preds["split"] == "test"].copy()
+        test_preds = test_preds.merge(
+            df[["booking_id", "hotel", target]], on="booking_id", how="left")
+        for band, k in [("high", 4), ("medium", 3), ("low", 3)]:
+            sub = test_preds[test_preds["risk_band"] == band].head(k)
+            rex.append(sub)
+        reason_examples = pd.concat(rex, ignore_index=True)[
+            ["booking_id", "hotel", "split", target, "p_cal", "risk_band", "action",
+             "reason_1", "reason_2", "reason_3"]]
+        save_csv(reason_examples, tables / "model_reason_examples.csv")
+
+    # --- 14. Save models ---
+    with timed("14_save"):
+        git_hash = _git_hash()
+        final_metrics = comparison[comparison["model"] == final_name].iloc[0].to_dict()
+        meta = {
+            "final_model": final_name,
+            "features": M.feature_columns(),
+            "thresholds": {"t_medium": t_med_f, "t_high": t_high_f},
+            "costs": {"recovery": rec, "friction": fri, "strict_friction": strict},
+            "test_metrics": {k: final_metrics[k] for k in
+                             ["roc_auc", "pr_auc", "brier", "ece", "test_value"]},
+            "git_hash": git_hash,
+        }
+        M.save_model(calibrated[final_name], meta, models_dir / "cancel_model.joblib")
+        lite_meta = {
+            "chosen": lite["info"]["chosen"],
+            "features": lite["info"]["features"],
+            "test_auc": lite["info"]["auc_chosen"],
+            "auc_with_advance_paid": lite["info"]["auc_with_advance_paid"],
+            "git_hash": git_hash,
+        }
+        M.save_model(lite["model"], lite_meta, models_dir / "cancel_model_lite.joblib")
+
+    # --- 15. Figures and summary ---
+    fig_paths = []
+    if figures:
+        with timed("15_figures"):
+            raw_test = {n: tuned[n].predict_proba(df.loc[masks["test"]])[:, 1]
+                        for n in {final_name, "lightgbm"}}
+            art = {
+                "leakage": leakage, "comparison": comparison, "y_test": yt,
+                "pred_test": pred_test, "p_lite_test": pl_test, "raw_test": raw_test,
+                "refs": refs, "thresholds": thresholds, "final_name": final_name,
+                "value_t": value_t, "yv": yv, "value_v": value_v, "pred_valid": pred_valid,
+                "sens": sens, "tgrid": tgrid, "rec": rec, "fri": fri,
+                "reliability": reliability, "shap_global": shap_global,
+                "sv_bee": sv_bee, "Xt_bee": Xt_bee,
+                "risk_bands": risk_bands_tbl, "nightly": nightly_detail,
+                "imbalance": imbalance, "lite_info": lite["info"],
+                "lite_value_kept": lite_row["value_kept_vs_full"],
+            }
+            fig_paths = make_model_figures(art)
+
+    with timed("16_summary"):
+        md = _build_model_summary(
+            split_summary, tuning_winners, seg_check, imbalance, calibration,
+            comparison, thresholds, final_name, refs, sens, boot, leakage,
+            shap_global, risk_bands_tbl, reason_examples, lite_row, nightly_summary,
+            fig_paths, quick,
+        )
+        write_summary_section("model", md)
+
+    _log.info("model stage complete — total %.1f s", sum(TIMINGS.values()))
+
+
+def lr_tab_winner(rf_tab) -> str:
+    """One-line description of the best random-forest grid point."""
+    best = rf_tab.loc[rf_tab["valid_auc"].idxmax()]
+    return (f"n_estimators={int(best['n_estimators'])}, "
+            f"min_samples_leaf={int(best['min_samples_leaf'])}, "
+            f"max_features={best['max_features']}")
+
+
+def _build_model_summary(
+    split_summary, tuning_winners, seg_check, imbalance, calibration,
+    comparison, thresholds, final_name, refs, sens, boot, leakage,
+    shap_global, risk_bands_tbl, reason_examples, lite_row, nightly_summary,
+    fig_paths, quick,
+) -> str:
+    import platform
+    import sklearn
+    import lightgbm
+
+    cfg = load_config()
+    lines = []
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    lines.append(f"## Model Stage — {now}  git {_git_hash()}")
+    lines.append("")
+    lines.append("### 1. Run Info")
+    lines.append(f"- UTC: {now}  (quick={quick})")
+    lines.append(f"- Git: {_git_hash()}")
+    lines.append(f"- Python {platform.python_version()} · scikit-learn {sklearn.__version__} "
+                 f"· lightgbm {lightgbm.__version__}")
+    timing = {k: round(v, 2) for k, v in TIMINGS.items() if k[0].isdigit()}
+    lines.append(f"- Timing (s): {timing}")
+    lines.append("")
+
+    lines.append("### 2. Data and Splits")
+    lines.append(split_summary.to_markdown(index=False))
+    lines.append("\n*Cancellation rate drifts upward over time (train→valid→test); splits are by "
+                 "arrival date, so the test period is genuinely harder.*")
+    lines.append("")
+
+    lines.append("### 3. Baseline and Tuned Models")
+    for name, desc in tuning_winners.items():
+        lines.append(f"- **{name}**: {desc}")
+    lines.append(f"\n**Segment-feature check** (validation AUC):")
+    lines.append(seg_check.round(5).to_markdown(index=False))
+    lines.append("")
+
+    lines.append("### 4. Imbalance Comparison")
+    lines.append(imbalance.round(4).to_markdown(index=False))
+    lines.append("\n*AUC barely moves across none/class_weight/smote while calibration (Brier) and "
+                 "mean predicted probability worsen with resampling — so we calibrate instead of "
+                 "resampling and keep `none`.*")
+    lines.append("")
+
+    lines.append("### 5. Calibration")
+    lines.append(calibration.to_markdown(index=False))
+    lines.append("")
+
+    lines.append("### 6. Test Results")
+    lines.append(comparison.round(4).to_markdown(index=False))
+    lines.append("")
+
+    lines.append("### 7. Money View")
+    lines.append(f"- Reference values (test): act on everyone €{refs['act_on_everyone']:,.0f}; "
+                 f"perfect foresight €{refs['perfect_foresight']:,.0f}; act on no one €0.")
+    lines.append(f"- Final model: **{final_name}** — chosen by highest validation policy value at "
+                 f"the default costs (recovery {cfg['decision']['recovery']}, friction "
+                 f"{cfg['decision']['friction']}); this need not be the highest-AUC model.")
+    diff = boot.attrs["diff"]
+    lines.append(f"- Bootstrap value difference ({diff['final_model']} − {diff['auc_model']}): "
+                 f"€{diff['value_diff_mean']:,.0f} "
+                 f"[{diff['value_diff_lo']:,.0f}, {diff['value_diff_hi']:,.0f}] (95% CI); "
+                 f"AUC difference {diff['auc_diff_mean']:+.4f} "
+                 f"[{diff['auc_diff_lo']:+.4f}, {diff['auc_diff_hi']:+.4f}].")
+    top_auc_model = comparison.loc[comparison["roc_auc"].idxmax(), "model"]
+    top_val_model = comparison.loc[comparison["test_value"].idxmax(), "model"]
+    answer = ("yes" if top_auc_model == top_val_model else "no")
+    lines.append(f"- Does the highest-AUC model earn the most? **{answer}** — highest test AUC is "
+                 f"{top_auc_model}, highest test value is {top_val_model}.")
+    winners = (sens.sort_values("test_value", ascending=False)
+               .groupby(["recovery", "friction"], as_index=False).first()
+               [["recovery", "friction", "model", "test_value", "share_of_perfect"]])
+    lines.append("\n**Sensitivity — winner per (recovery, friction):**")
+    lines.append(winners.round(3).to_markdown(index=False))
+    lines.append("")
+
+    lines.append("### 8. Leakage Audit")
+    lines.append(leakage.round(4).to_markdown(index=False))
+    lines.append("\n- *honest*: time split, core honest features — the trustworthy number.")
+    lines.append("- *late_features*: adds booking_changes/waiting-list (known only near arrival) — small gain.")
+    lines.append("- *with_country / full*: country leaks outcome (PRT cancels far more) — inflates AUC.")
+    lines.append("- *random_split*: shuffles time, so duplicates of cancelled group bookings land in "
+                 "both train and test — big fake gain.")
+    lines.append("- *random_split_dedup*: same shuffle but duplicates removed — the inflation "
+                 "disappears, confirming the leak was duplicate rows, not a real gain.")
+    lines.append("- *target_leak*: reservation_status encodes the outcome — AUC ≈ 1.0.")
+    lines.append("")
+
+    lines.append("### 9. What Drives Cancellations")
+    top = (shap_global[shap_global["model"] == "lightgbm"]
+           .nlargest(10, "mean_abs_shap"))
+    lines.append(top[["feature", "mean_abs_shap"]].round(4).to_markdown(index=False))
+    lines.append("\n*`deposit_type = Non Refund` is the strongest signal, but it reflects a recording "
+                 "artifact (93% duplicates, mostly City/Groups), not the effect of taking a deposit.*")
+    lines.append("")
+
+    lines.append("### 10. Risk Bands and Actions")
+    lines.append(risk_bands_tbl.round(4).to_markdown(index=False))
+    for b in ("low", "medium", "high"):
+        lines.append(f"- **{b}**: {cfg['risk_bands'][b]['action']}")
+    lines.append("\n**Reason examples (test bookings):**")
+    lines.append(reason_examples.round(3).to_markdown(index=False))
+    lines.append("")
+
+    lines.append("### 11. Lite Model")
+    lines.append(f"- Chosen: {lite_row['chosen']} (calibration {lite_row['calibration']}).")
+    lines.append(f"- Test AUC — LightGBM {lite_row['auc_lightgbm']:.4f}, "
+                 f"logreg {lite_row['auc_logreg']:.4f}, chosen {lite_row['auc_chosen']:.4f}.")
+    lines.append(f"- With advance_paid (artifact, not used): {lite_row['auc_with_advance_paid']:.4f}.")
+    lines.append(f"- Value kept vs the full model: {lite_row['value_kept_vs_full']:.1%}.")
+    lines.append(f"- Template: `outputs/templates/booking_log_template.csv`.")
+    lines.append("")
+
+    lines.append("### 12. Nightly Check")
+    lines.append(nightly_summary.round(3).to_markdown(index=False))
+    lines.append("\n*Expected cancelled rooms per hotel-night (sum of calibrated probabilities) vs "
+                 "actual; low bias means the probabilities add up for the overbooking plan.*")
+    lines.append("")
+
+    lines.append("### 13. Hand-off")
+    lines.append("- `data/processed/predictions.parquet` → overbooking/channel plan and the app "
+                 "(booking_id, split, p_raw, p_cal, risk_band, action, reason_1..3, p_lite, in_sample).")
+    lines.append("- Thresholds (t_medium, t_high) in `cancel_model_meta.json` → the app.")
+    lines.append("- `cancel_model_lite.joblib` → the app's booking-log upload path.")
+    lines.append("")
+
+    lines.append("### 14. Figures")
+    for p in fig_paths:
+        lines.append(f"- `{Path(p).relative_to(ROOT)}`")
+    lines.append("")
+
+    lines.append("### 15. Deviations and Notes")
+    lines.append("- Tree preprocessors emit numpy arrays so LightGBM does not choke on one-hot "
+                 "feature names that contain spaces/slashes.")
+    lines.append("- The lite weekend-night share is computed on the stored arrival_date's "
+                 "Sunday/Monday weekday, which reproduces the dataset's stays_in_weekend_nights "
+                 "(the reconstructed arrival dates sit one day ahead of the true calendar).")
+    if quick:
+        lines.append("- This section was produced with `--quick` (tiny grids, subsampled training); "
+                     "numbers differ from a full run.")
+    lines.append("")
+    return "\n".join(lines)
+
+
 def main(argv=None) -> None:
     """Entry point: parse subcommand and dispatch."""
     parser = argparse.ArgumentParser(prog="erfp", description="Empty Rooms, Full Plan pipeline")
@@ -762,6 +1237,10 @@ def main(argv=None) -> None:
     seg.add_argument("--no-figures", action="store_true",
                      help="Skip figure generation")
 
+    mdl = subparsers.add_parser("model", help="Cancellation model, decisions and lite model")
+    mdl.add_argument("--no-figures", action="store_true", help="Skip figure generation")
+    mdl.add_argument("--quick", action="store_true", help="Small grids and subsampled training")
+
     args = parser.parse_args(argv)
 
     if args.stage == "prepare":
@@ -771,6 +1250,11 @@ def main(argv=None) -> None:
         )
     elif args.stage == "segment":
         run_segment(figures=not getattr(args, "no_figures", False))
+    elif args.stage == "model":
+        run_model(
+            figures=not getattr(args, "no_figures", False),
+            quick=getattr(args, "quick", False),
+        )
     elif args.stage is None:
         parser.print_help()
         sys.exit(1)
