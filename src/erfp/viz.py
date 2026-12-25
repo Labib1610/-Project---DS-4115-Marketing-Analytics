@@ -865,3 +865,272 @@ def make_segment_figures(
     paths.append(savefig(fig_rules_scatter(rules_all, upsell), "rules_02_rule_scatter"))
     paths.append(savefig(fig_rules_packages(packages), "rules_03_packages"))
     return paths
+
+
+# ---------------------------------------------------------------------------
+# Cancellation-model figures (model_01 .. model_12)
+# ---------------------------------------------------------------------------
+
+_MODEL_COLORS = {
+    "rate_table": "#8d99ae", "logreg": "#e76f51",
+    "random_forest": "#f4a261", "lightgbm": "#2a9d8f", "lite": "#264653",
+}
+
+
+def _ece_from_preds(y, p, bins: int = 10) -> float:
+    d = pd.DataFrame({"y": np.asarray(y, float), "p": np.asarray(p, float)})
+    d["bin"] = pd.qcut(d["p"], q=bins, labels=False, duplicates="drop")
+    g = d.groupby("bin").agg(mp=("p", "mean"), ob=("y", "mean"), n=("y", "size"))
+    w = g["n"] / g["n"].sum()
+    return float((w * (g["mp"] - g["ob"]).abs()).sum())
+
+
+def fig_model_leakage_audit(leakage: "pd.DataFrame") -> plt.Figure:
+    """model_01: horizontal bars of test AUC per scenario; honest highlighted, inflation labelled."""
+    set_style()
+    d = leakage.sort_values("test_auc")
+    fig, ax = plt.subplots(figsize=(10, 5))
+    colors = ["#2a9d8f" if s == "honest" else "#8d99ae" for s in d["scenario"]]
+    bars = ax.barh(d["scenario"], d["test_auc"], color=colors)
+    ax.set_xlabel("Test ROC AUC")
+    ax.set_xlim(0.6, 1.02)
+    ax.set_title("Leakage audit — evaluation choices inflate AUC (honest = green)")
+    for bar, inf in zip(bars, d["inflation_vs_honest"]):
+        label = "honest" if abs(inf) < 1e-9 else f"+{inf:.3f}"
+        ax.text(bar.get_width() + 0.004, bar.get_y() + bar.get_height() / 2,
+                label, va="center", fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def fig_model_roc_pr(y, pred_test: dict, p_lite_test) -> plt.Figure:
+    """model_02: test ROC and PR curves for rate table, the three models and the lite model."""
+    from sklearn.metrics import roc_curve, precision_recall_curve, roc_auc_score, average_precision_score
+    set_style()
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13, 5.5))
+    series = dict(pred_test)
+    series["lite"] = np.asarray(p_lite_test)
+    for name, p in series.items():
+        c = _MODEL_COLORS.get(name, "#333333")
+        fpr, tpr, _ = roc_curve(y, p)
+        ax1.plot(fpr, tpr, label=f"{name} ({roc_auc_score(y, p):.3f})", color=c)
+        prec, rec, _ = precision_recall_curve(y, p)
+        ax2.plot(rec, prec, label=f"{name} ({average_precision_score(y, p):.3f})", color=c)
+    ax1.plot([0, 1], [0, 1], "k--", lw=0.8)
+    ax1.set_xlabel("False positive rate"); ax1.set_ylabel("True positive rate")
+    ax1.set_title("ROC (test)"); ax1.legend(fontsize=8)
+    ax2.set_xlabel("Recall"); ax2.set_ylabel("Precision")
+    ax2.set_title("Precision–Recall (test)"); ax2.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def fig_model_calibration(y, raw_test: dict, pred_test: dict, final_name: str, bins: int = 10) -> plt.Figure:
+    """model_03: reliability curves (raw vs calibrated) for the final model and LightGBM."""
+    from sklearn.metrics import brier_score_loss
+    set_style()
+    fig, ax = plt.subplots(figsize=(8, 7))
+    ax.plot([0, 1], [0, 1], "k--", lw=0.8, label="perfect")
+    styles = {"raw": ":", "calibrated": "-"}
+    for name in dict.fromkeys([final_name, "lightgbm"]):
+        for kind, preds in [("raw", raw_test.get(name)), ("calibrated", pred_test.get(name))]:
+            if preds is None:
+                continue
+            d = pd.DataFrame({"y": y, "p": preds})
+            d["bin"] = pd.qcut(d["p"], q=bins, labels=False, duplicates="drop")
+            g = d.groupby("bin").agg(mp=("p", "mean"), ob=("y", "mean"))
+            brier = brier_score_loss(y, preds)
+            ece = _ece_from_preds(y, preds, bins)
+            ax.plot(g["mp"], g["ob"], marker="o", ls=styles[kind],
+                    color=_MODEL_COLORS.get(name, "#333"),
+                    label=f"{name} {kind} (Brier {brier:.3f}, ECE {ece:.3f})")
+    ax.set_xlabel("Mean predicted probability"); ax.set_ylabel("Observed cancel rate")
+    ax.set_title("Reliability curves (test)"); ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def fig_model_auc_vs_value(comparison: "pd.DataFrame", refs: dict) -> plt.Figure:
+    """model_04 (headline): test AUC vs test policy value, one point per model."""
+    set_style()
+    fig, ax = plt.subplots(figsize=(9, 6.5))
+    for _, r in comparison.iterrows():
+        c = _MODEL_COLORS.get(r["model"], "#333")
+        ax.scatter(r["roc_auc"], r["test_value"], s=90, color=c, zorder=3)
+        ax.annotate(r["model"], (r["roc_auc"], r["test_value"]),
+                    xytext=(6, 4), textcoords="offset points", fontsize=9)
+    ax.axhline(refs["act_on_everyone"], ls="--", color="#8d99ae", label="act on everyone")
+    ax.axhline(refs["perfect_foresight"], ls=":", color="#111", label="perfect foresight")
+    ax.set_xlabel("Test ROC AUC"); ax.set_ylabel("Test policy value (EUR)")
+    ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"€{v/1e6:.2f}M"))
+    ax.set_title("Accuracy is not profitability: AUC vs money value (test)")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def fig_model_value_sensitivity(sens: "pd.DataFrame", recovery: float = 0.30) -> plt.Figure:
+    """model_05: test value vs friction (at the given recovery) per model, plus act on everyone."""
+    set_style()
+    d = sens[np.isclose(sens["recovery"], recovery)]
+    fig, ax = plt.subplots(figsize=(9, 6))
+    for name, g in d.groupby("model"):
+        g = g.sort_values("friction")
+        ax.plot(g["friction"], g["test_value"], marker="o",
+                color=_MODEL_COLORS.get(name, "#333"), label=name)
+    ae = d.groupby("friction")["act_on_everyone"].first()
+    ax.plot(ae.index, ae.values, "k--", label="act on everyone")
+    ax.set_xlabel("Friction (share of value lost on a false flag)")
+    ax.set_ylabel("Test policy value (EUR)")
+    ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"€{v/1e6:.2f}M"))
+    ax.set_title(f"Value vs friction (recovery = {recovery})")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def fig_model_threshold_curve(y, p, value, tgrid, thresholds: dict, recovery, friction) -> plt.Figure:
+    """model_06: final model test value vs threshold, with t_medium and t_high marked."""
+    from erfp.decision import policy_value
+    set_style()
+    vals = [policy_value(p, y, value, float(t), recovery, friction) for t in tgrid]
+    fig, ax = plt.subplots(figsize=(9, 5.5))
+    ax.plot(tgrid, vals, color="#2a9d8f")
+    ax.axvline(thresholds["medium"], ls="--", color="#e76f51",
+               label=f"t_medium = {thresholds['medium']:.2f}")
+    ax.axvline(thresholds["high"], ls=":", color="#264653",
+               label=f"t_high = {thresholds['high']:.2f}")
+    ax.set_xlabel("Probability threshold"); ax.set_ylabel("Test policy value (EUR)")
+    ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"€{v/1e6:.2f}M"))
+    ax.set_title("Final model: value vs action threshold (test)")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def fig_model_shap_importance(shap_global: "pd.DataFrame") -> plt.Figure:
+    """model_07: top 15 original columns by mean |SHAP| (LightGBM, and final model if different)."""
+    set_style()
+    models = list(dict.fromkeys(shap_global["model"]))
+    fig, axes = plt.subplots(1, len(models), figsize=(7 * len(models), 6), squeeze=False)
+    for ax, m in zip(axes[0], models):
+        d = shap_global[shap_global["model"] == m].nlargest(15, "mean_abs_shap").iloc[::-1]
+        ax.barh(d["feature"], d["mean_abs_shap"], color="#2a9d8f")
+        ax.set_title(f"{m}: top features by mean |SHAP|")
+        ax.set_xlabel("mean |SHAP|")
+    fig.tight_layout()
+    return fig
+
+
+def fig_model_shap_beeswarm(sv, Xt: "pd.DataFrame") -> plt.Figure:
+    """model_08: SHAP beeswarm of the top 12 one-hot-level features (readable names)."""
+    import shap
+    set_style()
+    shap.summary_plot(np.asarray(sv), Xt, max_display=12, show=False, plot_size=(10, 7))
+    fig = plt.gcf()
+    fig.suptitle("SHAP beeswarm (LightGBM, test sample)", y=1.02, fontsize=11)
+    return fig
+
+
+def fig_model_risk_bands(risk_bands: "pd.DataFrame") -> plt.Figure:
+    """model_09: per hotel, test bookings per band (bars) and actual cancel rate per band (line)."""
+    set_style()
+    order = ["low", "medium", "high"]
+    hotels = list(risk_bands["hotel"].unique())
+    fig, axes = plt.subplots(1, len(hotels), figsize=(6.5 * len(hotels), 5), squeeze=False)
+    for ax, hotel in zip(axes[0], hotels):
+        d = (risk_bands[risk_bands["hotel"] == hotel]
+             .set_index("band").reindex(order))
+        ax2 = ax.twinx()
+        ax.bar(order, d["bookings"], color=HOTEL_COLORS.get(hotel, "#2a9d8f"), alpha=0.8)
+        ax2.plot(order, d["cancel_rate"], "k--o")
+        ax.grid(True, axis="y"); ax2.grid(False)
+        ax.set_ylabel("Bookings"); ax2.set_ylabel("Actual cancel rate")
+        ax2.yaxis.set_major_formatter(mticker.PercentFormatter(1.0))
+        ax.set_title(hotel); ax.set_xlabel("Risk band")
+    fig.suptitle("Risk bands: volume (bars) and actual cancel rate (line), test", y=1.02)
+    fig.tight_layout()
+    return fig
+
+
+def fig_model_lite_vs_full(comparison, final_name, lite_info, value_kept) -> plt.Figure:
+    """model_10: AUC and share of the full model's value kept — full, lite, lite + advance_paid."""
+    set_style()
+    full_auc = float(comparison.loc[comparison["model"] == final_name, "roc_auc"].iloc[0])
+    aucs = [full_auc, lite_info["auc_chosen"], lite_info["auc_with_advance_paid"]]
+    labels = ["full", "lite", "lite + advance_paid"]
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
+    bars = ax1.bar(labels, aucs, color=["#2a9d8f", "#264653", "#adb5bd"])
+    bars[2].set_hatch("//")
+    for b, a in zip(bars, aucs):
+        ax1.text(b.get_x() + b.get_width() / 2, a + 0.005, f"{a:.3f}", ha="center", fontsize=9)
+    ax1.set_ylabel("Test ROC AUC"); ax1.set_title("AUC: full vs lite")
+    ax1.set_ylim(0.6, 1.0)
+    ax1.text(2, 0.63, "artifact, not used", ha="center", fontsize=8, style="italic")
+    vk = [1.0, float(value_kept)]
+    vb = ax2.bar(["full", "lite"], vk, color=["#2a9d8f", "#264653"])
+    for b, a in zip(vb, vk):
+        ax2.text(b.get_x() + b.get_width() / 2, a + 0.01, f"{a:.0%}", ha="center", fontsize=9)
+    ax2.yaxis.set_major_formatter(mticker.PercentFormatter(1.0))
+    ax2.set_ylabel("Share of full model's policy value"); ax2.set_title("Value kept by the lite model")
+    fig.tight_layout()
+    return fig
+
+
+def fig_model_nightly_check(nightly: "pd.DataFrame", hotel: str = "Resort Hotel") -> plt.Figure:
+    """model_11: expected vs actual cancelled rooms per night (final model and rate table)."""
+    set_style()
+    d = nightly[nightly["hotel"] == hotel].sort_values("date")
+    fig, ax = plt.subplots(figsize=(12, 5))
+    ax.plot(d["date"], d["actual"], color="#111", lw=1.2, label="actual")
+    ax.plot(d["date"], d["expected_final"], color="#2a9d8f", lw=1.0, alpha=0.9, label="expected (final model)")
+    ax.plot(d["date"], d["expected_rate"], color="#e76f51", lw=1.0, alpha=0.8, label="expected (rate table)")
+    ax.set_xlabel("Night"); ax.set_ylabel("Cancelled rooms")
+    ax.set_title(f"{hotel}: expected vs actual cancelled rooms per night (test)")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def fig_model_imbalance(imbalance: "pd.DataFrame") -> plt.Figure:
+    """model_12: test AUC and Brier for none/class_weight/smote (logreg and lightgbm)."""
+    set_style()
+    methods = ["none", "class_weight", "smote"]
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
+    x = np.arange(len(methods)); w = 0.35
+    for i, model in enumerate(["logreg", "lightgbm"]):
+        d = imbalance[imbalance["model"] == model].set_index("imbalance").reindex(methods)
+        ax1.bar(x + (i - 0.5) * w, d["test_auc"], width=w, label=model,
+                color=_MODEL_COLORS.get(model))
+        ax2.bar(x + (i - 0.5) * w, d["brier"], width=w, label=model,
+                color=_MODEL_COLORS.get(model))
+    for ax, title, ylab in [(ax1, "Test ROC AUC", "AUC"), (ax2, "Test Brier (lower better)", "Brier")]:
+        ax.set_xticks(x); ax.set_xticklabels(methods); ax.set_title(title)
+        ax.set_ylabel(ylab); ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def make_model_figures(art: dict) -> list[Path]:
+    """Generate all 12 cancellation-model figures from the artifacts dict; return paths."""
+    paths = []
+    paths.append(savefig(fig_model_leakage_audit(art["leakage"]), "model_01_leakage_audit"))
+    paths.append(savefig(fig_model_roc_pr(art["y_test"], art["pred_test"], art["p_lite_test"]),
+                         "model_02_roc_pr"))
+    paths.append(savefig(fig_model_calibration(art["y_test"], art["raw_test"], art["pred_test"],
+                                               art["final_name"]), "model_03_calibration"))
+    paths.append(savefig(fig_model_auc_vs_value(art["comparison"], art["refs"]),
+                         "model_04_auc_vs_value"))
+    paths.append(savefig(fig_model_value_sensitivity(art["sens"]), "model_05_value_sensitivity"))
+    paths.append(savefig(fig_model_threshold_curve(
+        art["y_test"], art["pred_test"][art["final_name"]], art["value_t"], art["tgrid"],
+        art["thresholds"][art["final_name"]], art["rec"], art["fri"]), "model_06_threshold_curve"))
+    paths.append(savefig(fig_model_shap_importance(art["shap_global"]), "model_07_shap_importance"))
+    paths.append(savefig(fig_model_shap_beeswarm(art["sv_bee"], art["Xt_bee"]), "model_08_shap_beeswarm"))
+    paths.append(savefig(fig_model_risk_bands(art["risk_bands"]), "model_09_risk_bands"))
+    paths.append(savefig(fig_model_lite_vs_full(art["comparison"], art["final_name"],
+                                                art["lite_info"], art["lite_value_kept"]),
+                         "model_10_lite_vs_full"))
+    paths.append(savefig(fig_model_nightly_check(art["nightly"]), "model_11_nightly_check"))
+    paths.append(savefig(fig_model_imbalance(art["imbalance"]), "model_12_imbalance"))
+    return paths
