@@ -313,13 +313,13 @@ None
 <!-- /stage:segment -->
 
 <!-- stage:model -->
-## Model Stage — 2026-12-25T18:33:08+00:00  git 296057c
+## Model Stage — 2026-12-25T19:14:07+00:00  git 5ed950c
 
 ### 1. Run Info
-- UTC: 2026-12-25T18:33:08+00:00  (quick=False)
-- Git: 296057c
+- UTC: 2026-12-25T19:14:07+00:00  (quick=False)
+- Git: 5ed950c
 - Python 3.12.3 · scikit-learn 1.10.0 · lightgbm 4.7.0
-- Timing (s): {'1_load': 0.04, '2_baseline': 0.05, '3_tune': 34.56, '4_segment_check': 1.12, '5_imbalance': 9.68, '6_calibrate': 1.7, '7_decisions': 0.22, '8_test_eval': 7.69, '9_leakage': 3.98, '10_explain': 1.54, '11_lite': 3.54, '12_nightly': 0.5, '13_predictions': 12.59, '14_save': 0.34, '15_figures': 2.09}
+- Timing (s): {'1_load': 0.05, '2_baseline': 0.06, '3_tune': 34.38, '4_segment_check': 1.12, '5_imbalance': 9.12, '6_calibrate': 1.73, '7_decisions': 0.23, '8_test_eval': 16.16, '9_leakage': 3.86, '10_explain': 1.34, '11_lite': 2.53, '12_nightly': 0.49, '13_predictions': 12.65, '14_save': 0.33, '15_figures': 2.04}
 
 ### 2. Data and Splits
 | split   |   bookings |   cancel_rate |
@@ -369,9 +369,23 @@ None
 
 ### 7. Money View
 - Reference values (test): act on everyone €628,985; perfect foresight €1,791,433; act on no one €0.
-- Final model: **random_forest** — chosen by highest validation policy value at the default costs (recovery 0.3, friction 0.15); this need not be the highest-AUC model.
-- Bootstrap value difference (random_forest − lightgbm): €-17,907 [-33,426, -2,978] (95% CI); AUC difference -0.0056 [-0.0074, -0.0038].
-- Does the highest-AUC model earn the most? **no** — highest test AUC is lightgbm, highest test value is logreg.
+- Final model: **random_forest** — chosen by highest validation policy value at the default costs (recovery 0.3, friction 0.15).
+- **AUC ranking did not predict money ranking.** The model with the clearly higher AUC (LightGBM) earned no more money than logreg: value difference €16,673 [-914, 35,178] — the 95% CI includes 0. Two models with near-equal AUC (logreg vs random forest) differed by €34,580 [16,362, 55,009], a CI that excludes 0. So AUC did not rank the models by money.
+- **The final-model choice was not certain.** On bootstrap resamples of the 3-month winter validation window, random_forest was the value winner only 87% of the time (top model random_forest at 87%). The short winter validation window makes this choice unreliable; we keep **random_forest** as the final model (no switching after seeing the test set), and a later stage will select over several validation windows.
+
+**Validation bootstrap (choice certainty):**
+| model         |   p_best |   valid_value_mean |   valid_value_lo |   valid_value_hi |
+|:--------------|---------:|-------------------:|-----------------:|-----------------:|
+| random_forest |     0.87 |             220111 |           205090 |           236871 |
+| lightgbm      |     0.13 |             217355 |           202577 |           233379 |
+| logreg        |     0    |             209292 |           194816 |           225377 |
+
+**Pairwise bootstrap differences (test):**
+| model_a       | model_b       |   value_diff_mean |   value_diff_lo |   value_diff_hi | value_ci_excludes_0   |   auc_diff_mean |   auc_diff_lo |   auc_diff_hi | auc_ci_excludes_0   |
+|:--------------|:--------------|------------------:|----------------:|----------------:|:----------------------|----------------:|--------------:|--------------:|:--------------------|
+| logreg        | random_forest |           34579.8 |       16362.2   |        55009.5  | True                  |          -0.002 |        -0.005 |         0.001 | False               |
+| logreg        | lightgbm      |           16673.2 |        -914.376 |        35178.3  | False                 |          -0.008 |        -0.01  |        -0.005 | True                |
+| random_forest | lightgbm      |          -17906.7 |      -33425.6   |        -2978.16 | True                  |          -0.006 |        -0.007 |        -0.004 | True                |
 
 **Sensitivity — winner per (recovery, friction):**
 |   recovery |   friction | model    |       test_value |   share_of_perfect |

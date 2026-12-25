@@ -919,6 +919,22 @@ def run_model(figures: bool = True, quick: bool = False) -> None:
             boot_out[k] = v
         save_csv(boot_out, tables / "model_value_bootstrap.csv")
 
+        # Pairwise test differences (value and AUC) for every pair of models
+        boot_pairs = D.bootstrap_pairs(
+            {n: pred_test[n] for n in model_names}, yt, value_t,
+            {n: thresholds[n]["medium"] for n in model_names},
+            mcfg["bootstrap_samples"], seed,
+        )
+        save_csv(boot_pairs, tables / "model_value_bootstrap_pairs.csv")
+
+        # Validation bootstrap: how certain was the final-model choice?
+        boot_choice = D.bootstrap_choice(
+            {n: pred_valid[n] for n in model_names}, yv, value_v,
+            {n: thresholds[n]["medium"] for n in model_names},
+            mcfg["bootstrap_samples"], seed,
+        )
+        save_csv(boot_choice, tables / "model_value_bootstrap_valid.csv")
+
     # --- 9. Leakage audit ---
     with timed("9_leakage"):
         leakage = M.leakage_audit(df, masks_fit, lgb_params)
@@ -1055,6 +1071,7 @@ def run_model(figures: bool = True, quick: bool = False) -> None:
                 "risk_bands": risk_bands_tbl, "nightly": nightly_detail,
                 "imbalance": imbalance, "lite_info": lite["info"],
                 "lite_value_kept": lite_row["value_kept_vs_full"],
+                "boot": boot,
             }
             fig_paths = make_model_figures(art)
 
@@ -1063,7 +1080,7 @@ def run_model(figures: bool = True, quick: bool = False) -> None:
             split_summary, tuning_winners, seg_check, imbalance, calibration,
             comparison, thresholds, final_name, refs, sens, boot, leakage,
             shap_global, risk_bands_tbl, reason_examples, lite_row, nightly_summary,
-            fig_paths, quick,
+            fig_paths, quick, boot_pairs, boot_choice,
         )
         write_summary_section("model", md)
 
@@ -1082,7 +1099,7 @@ def _build_model_summary(
     split_summary, tuning_winners, seg_check, imbalance, calibration,
     comparison, thresholds, final_name, refs, sens, boot, leakage,
     shap_global, risk_bands_tbl, reason_examples, lite_row, nightly_summary,
-    fig_paths, quick,
+    fig_paths, quick, boot_pairs=None, boot_choice=None,
 ) -> str:
     import platform
     import sklearn
@@ -1135,18 +1152,52 @@ def _build_model_summary(
                  f"perfect foresight €{refs['perfect_foresight']:,.0f}; act on no one €0.")
     lines.append(f"- Final model: **{final_name}** — chosen by highest validation policy value at "
                  f"the default costs (recovery {cfg['decision']['recovery']}, friction "
-                 f"{cfg['decision']['friction']}); this need not be the highest-AUC model.")
-    diff = boot.attrs["diff"]
-    lines.append(f"- Bootstrap value difference ({diff['final_model']} − {diff['auc_model']}): "
-                 f"€{diff['value_diff_mean']:,.0f} "
-                 f"[{diff['value_diff_lo']:,.0f}, {diff['value_diff_hi']:,.0f}] (95% CI); "
-                 f"AUC difference {diff['auc_diff_mean']:+.4f} "
-                 f"[{diff['auc_diff_lo']:+.4f}, {diff['auc_diff_hi']:+.4f}].")
-    top_auc_model = comparison.loc[comparison["roc_auc"].idxmax(), "model"]
-    top_val_model = comparison.loc[comparison["test_value"].idxmax(), "model"]
-    answer = ("yes" if top_auc_model == top_val_model else "no")
-    lines.append(f"- Does the highest-AUC model earn the most? **{answer}** — highest test AUC is "
-                 f"{top_auc_model}, highest test value is {top_val_model}.")
+                 f"{cfg['decision']['friction']}).")
+
+    # Headline: AUC ranking does not predict money ranking (pairwise bootstrap).
+    def _pair(a, b):
+        if boot_pairs is None:
+            return None
+        m = boot_pairs[(boot_pairs["model_a"] == a) & (boot_pairs["model_b"] == b)]
+        if len(m) == 0:
+            m = boot_pairs[(boot_pairs["model_a"] == b) & (boot_pairs["model_b"] == a)]
+            if len(m) == 0:
+                return None
+            r = m.iloc[0]
+            return (-r["value_diff_mean"], -r["value_diff_hi"], -r["value_diff_lo"],
+                    r["value_ci_excludes_0"])
+        r = m.iloc[0]
+        return (r["value_diff_mean"], r["value_diff_lo"], r["value_diff_hi"],
+                r["value_ci_excludes_0"])
+
+    lr_lgb = _pair("logreg", "lightgbm")
+    lr_rf = _pair("logreg", "random_forest")
+    if lr_lgb and lr_rf:
+        lines.append(
+            f"- **AUC ranking did not predict money ranking.** The model with the clearly higher "
+            f"AUC (LightGBM) earned no more money than logreg: value difference "
+            f"€{lr_lgb[0]:,.0f} [{lr_lgb[1]:,.0f}, {lr_lgb[2]:,.0f}] — the 95% CI "
+            f"{'excludes' if lr_lgb[3] else 'includes'} 0. Two models with near-equal AUC (logreg "
+            f"vs random forest) differed by €{lr_rf[0]:,.0f} [{lr_rf[1]:,.0f}, {lr_rf[2]:,.0f}], a "
+            f"CI that {'excludes' if lr_rf[3] else 'includes'} 0. So AUC did not rank the models by "
+            f"money."
+        )
+    if boot_choice is not None:
+        top = boot_choice.iloc[0]
+        fin = boot_choice[boot_choice["model"] == final_name].iloc[0]
+        lines.append(
+            f"- **The final-model choice was not certain.** On bootstrap resamples of the 3-month "
+            f"winter validation window, {final_name} was the value winner only {fin['p_best']:.0%} "
+            f"of the time (top model {top['model']} at {top['p_best']:.0%}). The short winter "
+            f"validation window makes this choice unreliable; we keep **{final_name}** as the final "
+            f"model (no switching after seeing the test set), and a later stage will select over "
+            f"several validation windows."
+        )
+        lines.append("\n**Validation bootstrap (choice certainty):**")
+        lines.append(boot_choice.round(3).to_markdown(index=False))
+    if boot_pairs is not None:
+        lines.append("\n**Pairwise bootstrap differences (test):**")
+        lines.append(boot_pairs.round(3).to_markdown(index=False))
     winners = (sens.sort_values("test_value", ascending=False)
                .groupby(["recovery", "friction"], as_index=False).first()
                [["recovery", "friction", "model", "test_value", "share_of_perfect"]])
