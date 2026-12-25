@@ -49,25 +49,32 @@ This is the only instruction file for this repository. Part A holds the standing
 │   ├── viz.py
 │   ├── segment.py       # RFM scoring, clustering, profiles, stability
 │   ├── rules.py         # booking baskets, Apriori / FP-Growth, package rules
+│   ├── model.py         # cancellation models: training, tuning, calibration, leakage audit, explanations
+│   ├── decision.py      # money value of acting on predictions: thresholds, sensitivity, bootstrap
 │   └── pipeline.py
 ├── notebooks/
 │   ├── 01_data_kpis_eda.ipynb
-│   └── 02_segments_and_packages.ipynb
+│   ├── 02_segments_and_packages.ipynb
+│   └── 03_cancellation_model.ipynb
 ├── tests/
 │   ├── test_prepare.py
-│   └── test_segment.py
+│   ├── test_segment.py
+│   └── test_model.py
 ├── data/
 │   ├── raw/             hotel_bookings.csv (ignored), MANIFEST.json, .gitkeep
-│   └── processed/       bookings_clean.parquet, occupancy_nightly.parquet, segments.parquet (ignored), .gitkeep
+│   └── processed/       bookings_clean.parquet, occupancy_nightly.parquet, segments.parquet, predictions.parquet (ignored), .gitkeep
 ├── outputs/
 │   ├── tables/          prepare: audit_raw, cleaning_log, cancel_rates, outliers, feature_sets, split_sizes
 │   │                    segment: seg_k_selection, segment_profiles, segment_stability, segment_vs_market,
-│   │                             rfm_summary, rules_sweep, rules_general, rules_upsell, rules_by_group, packages
-│   ├── figures/         eda_01…eda_13, sheets_*, seg_01…seg_06, rules_01…rules_03 (.png)
+│   │                             rfm_summary, rules_sweep, rules_general, rules_upsell, rules_by_group, packages,
+│   │                             segment_by_hotel, package_segments
+│   │                    model:   model_* tables (see the model stage)
+│   ├── figures/         eda_01…eda_13, sheets_*, seg_01…seg_06, rules_01…rules_03, model_01…model_12 (.png)
 │   ├── sheets/          kpi_monthly.csv, occupancy_monthly.csv, channel_assumptions.csv,
 │   │                    capacity.csv, kpi_check.csv
+│   ├── templates/       booking_log_template.csv (for hotels without booking software)
 │   └── summary.md
-├── outputs/models/      segmenter.joblib (ignored; re-created by the pipeline)
+├── outputs/models/      segmenter.joblib, cancel_model.joblib, cancel_model_lite.joblib, cancel_model_meta.json (ignored; re-created by the pipeline)
 └── sheets/              kpis.xlsx (exported Google Sheets workbook)
 ```
 
@@ -78,6 +85,7 @@ source .venv/bin/activate
 pip install -r requirements.txt && pip install -e .
 python -m erfp prepare [--force-download] [--no-figures]
 python -m erfp segment [--no-figures]
+python -m erfp model [--no-figures] [--quick]
 pytest
 jupyter nbconvert --to notebook --execute --inplace notebooks/<notebook>.ipynb
 ```
@@ -85,7 +93,8 @@ jupyter nbconvert --to notebook --execute --inplace notebooks/<notebook>.ipynb
 ## Completed stages
 
 - `prepare` (data preparation, KPIs, EDA): done and verified — 119,208 clean rows; capacity 184 / 224; Google Sheets KPI check all OK. Do not change its outputs unless Part B asks.
-- `segment` (guest segmentation and package rules): done — k = 5 (mean seed ARI 0.998); five behaviour-based segments (early-planning long stays, weekday short stays, weekend breaks, last-minute direct & corporate, family holidays); 3 packages (one per upsell item: half board, parking, high requests); Apriori = FP-Growth; `segments.parquet` 119,208 rows. Do not change its outputs unless Part B asks.
+- `segment` (guest segmentation and package rules): done — k = 5 (mean seed ARI 0.998); five behaviour-based segments (early-planning long stays, weekday short stays, weekend breaks, last-minute direct & corporate, family holidays); 3 packages (one per upsell item: half board, parking, high requests); Apriori = FP-Growth; `segments.parquet` 119,208 rows; Resort-only profiles and revenue shares (sum to 1). Season bug fixed (YAML `off` quoted; config rejects boolean keys). Do not change its outputs unless Part B asks.
+- `model` (cancellation model): done — honest test AUC rate-table 0.68 / logreg 0.835 / random forest 0.837 / LightGBM 0.843; leakage audit shows random-split +0.05 (duplicate leak, gone after dedup) and target-leak 1.00; final model = random forest (highest validation policy value) but on **test the highest-AUC model is not the most profitable** — logreg earns the most (€1.05M vs act-on-everyone €0.63M, perfect foresight €1.79M); lite model AUC 0.71 (0.77 with the advance-paid artifact), keeps 84% of the value; `predictions.parquet` 119,208 rows. 75 tests pass. Do not change its outputs unless Part B asks.
 
 ## Data facts (verified on the raw file)
 
@@ -95,207 +104,410 @@ jupyter nbconvert --to notebook --execute --inplace notebooks/<notebook>.ipynb
 - 31,994 exact duplicate rows (likely group bookings entered as identical lines): real rooms, keep and flag them.
 - 180 bookings have zero guests; one ADR is negative; one ADR is 5,400; 1,959 have ADR = 0; 715 have zero nights.
 - Each row is treated as one room (the data has no room-count column).
+- Cancellation rate drifts upward over time: train 36.2%, valid 33.5%, test 41.2% (by arrival date).
+- `deposit_type = Non Refund` (14,586 rows) cancels 99.4%. This is a recording artifact, not guest behaviour: 93% of these rows are exact duplicates, 63% are Groups and 88% are City Hotel. Never describe it as "taking a deposit raises cancellations".
+- `country = PRT` bookings cancel 57% vs 24% for all other countries. Country is often confirmed only at check-in, so it is treated as unsafe for prediction (it is outside the core feature set).
 
 ---
 
 
-# Part B — Current task: guest segmentation and package rules (stage `segment`)
 
-When finished, reply with the report in B11.
+# Part B — Current task: cancellation model (stage `model`)
+
+When finished, reply with the report in B12.
 
 ## B1. Goal
 
-Answer two business questions with the Week 3 and Week 4 techniques:
+Answer three business questions with the Week 5–6 techniques (classification, evaluation, imbalance, calibration, explainability):
 
-1. **Who are our guests?** Group bookings by behaviour (adapted RFM scoring + K-Means), check the groups are stable and meaningful, and describe each group in plain words. Every booking gets a segment label that later stages reuse (cancellation model feature, matching variable in the deposit study, elasticity by segment).
-2. **Which extras go together?** Treat each stayed booking as a basket of choices and mine association rules (Apriori and FP-Growth) to propose 3–4 sellable packages.
+1. **Which bookings will cancel, and why?** Predict `is_canceled` at booking time, explain each prediction in plain words (top 3 reasons), and put every booking in a risk band with an action.
+2. **How good would the model look if we evaluated it the wrong way?** A leakage audit shows how evaluation choices inflate scores, and why our honest setup is the one to trust.
+3. **Which model makes the hotel the most money?** Compare models by the money value of the decisions they drive, not only by AUC. This is the project's research hook: *the most accurate model is not necessarily the most profitable one.*
 
-Everything runs with `python -m erfp segment`, which reads `data/processed/bookings_clean.parquet` from the `prepare` stage.
+A fourth, practical output: a **"lite" model** that uses only the fields a small hotel can record in a simple booking log, with a CSV template, so a resort without booking software can still use the tool.
+
+Everything runs with `python -m erfp model`. It reads `data/processed/bookings_clean.parquet` (prepare) and `data/processed/segments.parquet` (segment). If either is missing, raise a clear error telling the user which stage to run first.
 
 ## B2. Setup
 
 1. Append to `requirements.txt`, then install:
 
    ```
-   # ---- segmentation and package rules ----
-   mlxtend>=0.23
-   networkx>=3.2
+   # ---- cancellation model ----
+   lightgbm>=4.3
+   shap>=0.45
+   imbalanced-learn>=0.12
    ```
-2. Append this block to `config.yaml` exactly (values are decisions already made; code reads them from here):
+
+2. Append this block to `config.yaml` exactly. These values are decisions already made, and the code reads them from here. Quote every string that YAML could read as a boolean (`"off"`, `"yes"`, `"no"`, `"on"`).
 
    ```yaml
-   segmentation:
-     # Behavioural features used for clustering (computed in segment.py).
-     cluster_features: [log_lead_time, log_total_nights, weekend_share, log_adr,
-                        total_guests, is_family, total_of_special_requests, has_agent]
-     # Rare yes/no features distort K-Means on standardised data; they are used
-     # only to describe segments, not to form them.
-     profile_only: [is_repeated_guest, required_car_parking_spaces, is_canceled,
-                    hotel, market_segment, distribution_channel, deposit_type]
-     fit_on: train                 # arrival_date <= splits.train_end
-     exclude_duplicates: true      # fit on de-duplicated rows so group bookings do not dominate
-     exclude_complimentary: true   # ADR = 0 stays get their own label, not a cluster
-     k_range: [2, 10]
-     min_segment_share: 0.05       # every chosen segment must hold >= 5% of fit rows
-     n_init: 10
-     silhouette_sample: 15000
-     stability_seeds: [0, 1, 2, 3, 4]
-     agglomerative_sample: 10000
-     chosen_k: null                # set after reviewing k selection (B4.4)
-     names: {}                     # segment_id -> plain name, set after reviewing profiles (B4.6)
-   rfm:
-     # R: shorter lead time = higher score (more committed); F: prior completed stays;
-     # M: booking value (adr x total_nights). Quantile cut-points fitted on the train period.
-     r_bins: 5
-     m_bins: 5
-     f_edges: [0, 1, 2]            # 0 -> 1, 1 -> 2, >= 2 -> 3
-     tiers: {low: [3, 6], mid: [7, 9], high: [10, 13]}
-   rules:
-     basket_source: stayed         # non-cancelled bookings only
-     min_support_sweep: [0.02, 0.05, 0.10]
-     min_support: 0.02             # used for the final rule set
-     general: {min_confidence: 0.4, min_lift: 1.2}
-     # Extras are rare (parking ~10%, half board ~13%), so upsell rules need a lower
-     # confidence floor and a higher lift floor.
-     upsell: {min_confidence: 0.2, min_lift: 1.5}
-     upsell_items: [parking, meal_HB, meal_FB, req_2plus]
-     max_antecedent_len: 3
-     n_packages: 4
+   model:
+     feature_set: core              # honest set: no leakage, no late features, no country
+     add_segment_feature: true      # add segment_id from segments.parquet as a categorical
+     fit_on: train                  # models fit on train only
+     calibrate_on: valid            # calibration and threshold choice use valid only
+     evaluate_on: test              # test is touched once, for final numbers
+     candidates: [rate_table, logreg, random_forest, lightgbm]
+     rate_table_keys: [hotel, deposit_type, lead_bucket]   # baseline: train cancel rate per cell
+     tuning:                        # small grids, chosen by validation ROC AUC
+       logreg: {C: [0.01, 0.1, 1.0, 10.0]}
+       random_forest: {n_estimators: [300], min_samples_leaf: [2, 5, 10], max_features: ["sqrt", 0.3]}
+       lightgbm: {num_leaves: [15, 31, 63], min_child_samples: [20, 50, 100],
+                  learning_rate: 0.05, n_estimators_max: 2000, early_stopping_rounds: 50}
+     quick_tuning:                  # used with --quick (smoke runs and tests)
+       logreg: {C: [1.0]}
+       random_forest: {n_estimators: [100], min_samples_leaf: [5], max_features: ["sqrt"]}
+       lightgbm: {num_leaves: [31], min_child_samples: [50],
+                  learning_rate: 0.1, n_estimators_max: 300, early_stopping_rounds: 20}
+     imbalance_methods: [none, class_weight, smote]   # compared on logreg and lightgbm
+     calibration_methods: [sigmoid, isotonic]
+     calibration_bins: 10           # equal-frequency bins for reliability curves and ECE
+     shap_sample: 5000              # test rows used for SHAP plots
+     n_reasons: 3                   # reasons shown per booking
+     bootstrap_samples: 500
+     leakage_audit:                 # every scenario uses the same LightGBM settings (best tuned)
+       scenarios: [honest, late_features, with_country, full, random_split,
+                   random_split_dedup, target_leak]
+       random_split_test_share: 0.25
+       target_leak_column: reservation_status
+
+   decision:
+     # ASSUMED economics of acting early on a booking flagged as risky
+     # (ask for an advance, or send a reconfirmation / free date-change offer).
+     # Varied in the sensitivity analysis. Values are shares of the booking's value.
+     value_column: revenue          # adr x total_nights (EUR)
+     recovery: 0.30                 # saved when we act on a booking that would have cancelled
+     friction: 0.15                 # lost when we act on a booking that would have stayed
+     strict_friction: 0.30          # tougher action (advance request) -> higher threshold
+     sensitivity:
+       recovery: [0.20, 0.30, 0.50]
+       friction: [0.05, 0.10, 0.15, 0.20, 0.30]
+     threshold_grid: {start: 0.05, stop: 0.95, step: 0.01}
+
+   risk_bands:                      # thresholds come from decision.py (chosen on valid)
+     low:    {action: "Standard confirmation"}
+     medium: {action: "Reconfirmation message 7 days before arrival"}
+     high:   {action: "Ask for an advance or offer a free date change"}
+
+   lite:
+     # Fields a small hotel can keep in a one-sheet booking log.
+     template_columns: [booking_id, booking_date, arrival_date, nights, adults, children,
+                        channel, room_rate, advance_paid, status]
+     channel_map:                   # dataset market_segment -> template channel
+       Online TA: online_agent
+       Offline TA/TO: offline_agent
+       Groups: group
+       Direct: direct
+       Corporate: corporate
+     channel_other: other
+     # advance_paid is recorded in the template but NOT used as a model feature:
+     # in this dataset "Non Refund" is a recording artifact (see Data facts), so the
+     # model would learn that paying an advance raises cancellations. The deposit
+     # effect is studied causally in a later stage instead.
+     exclude_features: [advance_paid]
+     property_type_default: resort  # the app's default for a Cox's Bazar resort
+
+   reason_labels:                   # original column -> plain label for reason text
+     lead_time: "Booked {value:.0f} days ahead"
+     deposit_type: "Deposit type: {value}"
+     market_segment: "Booked via: {value}"
+     distribution_channel: "Channel: {value}"
+     customer_type: "Customer type: {value}"
+     total_of_special_requests: "Special requests: {value:.0f}"
+     required_car_parking_spaces: "Parking requested: {value:.0f}"
+     previous_cancellations: "Previous cancellations: {value:.0f}"
+     prior_cancel_rate: "Past cancel rate: {value:.0%}"
+     adr: "Nightly rate: EUR {value:.0f}"
+     total_nights: "Nights: {value:.0f}"
+     agent: "Agent: {value}"
+     segment_id: "Guest segment: {value}"
+     _default: "{column}: {value}"
    ```
-3. Small change to the `prepare` stage: add a stable integer `booking_id` (0…n−1 in clean-table order, assigned right after cleaning) to `bookings_clean.parquet`, rerun `python -m erfp prepare`, and confirm every number in its summary section is unchanged and its tests still pass.
 
-Commit: `segment: add config, dependencies and booking_id`.
+3. Add `outputs/templates/` with a `.gitkeep`. Model files in `outputs/models/` stay git-ignored.
 
-## B3. Item groups (used by `rules.py`)
+## B3. Lite model and booking-log template
 
-Items within a group are **mutually exclusive**, so no rule can be trivially true (e.g. "2+ requests → any request").
+`features.py` gets one new public function, `lite_frame(df, from_template=False) -> pd.DataFrame`. It builds the lite feature matrix either from the clean dataset or from a filled booking-log template:
 
-| Group | Items |
+| Lite feature | From the dataset | From the template |
+| --- | --- | --- |
+| `lead_time` | `lead_time` | `arrival_date − booking_date` in days |
+| `nights` | `total_nights` | `nights` |
+| `weekend_share` | `weekend_share` | weekend nights (Fri and Sat nights) ÷ nights, computed from `arrival_date` and `nights`, vectorised |
+| `adults`, `children` | `adults`, `children + babies` | `adults`, `children` |
+| `room_rate` | `adr` | `room_rate` |
+| `month_sin`, `month_cos` | from arrival month | from `arrival_date` |
+| `resort` | `hotel == "Resort Hotel"` | `lite.property_type_default == "resort"` |
+| `channel_*` one-hot | `market_segment` mapped by `lite.channel_map` | `channel` |
+
+- Check that the dataset's `weekend_share` definition and your template computation agree on a sample of 1,000 rows (a test asserts ≥ 99% exact agreement; document any definition difference).
+- Write `outputs/templates/booking_log_template.csv`: the header from `lite.template_columns` plus 3 realistic example rows (Cox's Bazar style: a family on a 3-night Eid stay via an online agent, a direct weekend couple, a corporate one-nighter). `status` holds `stayed` / `cancelled` / blank for future bookings.
+- Train the lite model with the same tuning code (LightGBM and logistic regression; keep the better on validation decision value), calibrate on valid, and save it as `outputs/models/cancel_model_lite.joblib`.
+- Ablation: also report the lite LightGBM **with** `advance_paid` added, to show what the artifact would have done to the score. It is not saved or used.
+
+## B4. `src/erfp/model.py` — required public API
+
+Keep functions small. All randomness uses `project.seed`.
+
+```python
+def load_model_data(quick: bool = False) -> pd.DataFrame
+    """Return clean bookings merged with segment_id (category; -1 for complimentary), with split labels."""
+
+def split_masks(df) -> dict[str, np.ndarray]
+    """Return train/valid/test boolean arrays (wraps features.time_split)."""
+
+def make_estimator(name: str, params: dict, imbalance: str = "none") -> Pipeline
+    """Return an unfitted pipeline: preprocessor (core or core+segment) + estimator.
+    imbalance: none | class_weight | smote (imblearn Pipeline, SMOTE after preprocessing, train only)."""
+
+def rate_table_predict(train_df, other_df) -> np.ndarray
+    """Baseline: train cancellation rate per model.rate_table_keys cell; unseen cells get the overall train rate."""
+
+def tune(name: str, df, masks, grid: dict) -> tuple[Pipeline, pd.DataFrame]
+    """Fit every grid point on train, score ROC AUC on valid; return the best fitted pipeline and the tuning table.
+    LightGBM uses early stopping on valid; record best_iteration."""
+
+def calibrate(fitted, df_valid, y_valid, method: str)
+    """Return a calibrated model (CalibratedClassifierCV with FrozenEstimator) fitted on valid only."""
+
+def evaluate(y, p, value, thresholds: dict) -> dict
+    """Return roc_auc, pr_auc, brier, log_loss, ece, and precision/recall/F1 at each given threshold."""
+
+def reliability_table(y, p, bins: int) -> pd.DataFrame
+    """Return mean predicted vs observed rate per equal-frequency bin."""
+
+def leakage_audit(df, masks, lgb_params: dict) -> pd.DataFrame
+    """Run every model.leakage_audit scenario with identical LightGBM settings; return test AUC, PR AUC, Brier,
+    n_train, n_test and inflation vs honest."""
+
+def explain(model, X_sample: pd.DataFrame, raw_sample: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]
+    """Return (global importance per ORIGINAL column, per-row SHAP values per original column).
+    TreeExplainer for tree models, LinearExplainer for logistic regression; explain the uncalibrated
+    model inside a calibrated wrapper (calibration is monotonic, so the order of reasons is unchanged)."""
+
+def reason_text(shap_row: pd.Series, raw_row: pd.Series, n: int) -> list[str]
+    """Return the n strongest risk-RAISING reasons as plain text using config reason_labels."""
+
+def save_model(model, meta: dict, path: Path) -> None
+    """Save the model with joblib and its metadata as JSON (features, thresholds, costs, metrics, git hash, date)."""
+```
+
+Notes:
+
+- **Map one-hot columns back to original columns** before summing SHAP values. Transformer output names look like `cat__deposit_type_Non Refund` or `hc_agent__agent_9`; match each to the longest original column name it contains. A test covers this.
+- `ece` = expected calibration error over `model.calibration_bins` equal-frequency bins.
+- The preprocessor comes from `features.build_preprocessor`. Add `segment_id` to the categorical list only when `model.add_segment_feature` is true; do not edit `features.categorical` in config.
+- Segment labels were fitted on train-period data only, so using them as a feature does not leak.
+
+## B5. `src/erfp/decision.py` — required public API
+
+This module turns probabilities into money. Later stages (channel plan, app) reuse it, so keep it independent of model code.
+
+```python
+def policy_value(p, y, value, threshold, recovery, friction) -> float
+    """Money value of acting on every booking with p >= threshold:
+    sum over flagged of  y*recovery*value - (1-y)*friction*value.  Doing nothing = 0."""
+
+def best_threshold(p, y, value, recovery, friction, grid) -> tuple[float, float]
+    """Return (threshold, value) maximising policy_value on the given (validation) data."""
+
+def reference_values(y, value, recovery, friction) -> dict
+    """Return value of 'act on everyone', 'act on no one' (0) and 'perfect foresight' (sum of y*recovery*value)."""
+
+def sensitivity_table(preds: dict[str, dict], y_valid, y_test, value_valid, value_test, grid) -> pd.DataFrame
+    """For every (recovery, friction) pair and model: choose the threshold on valid, report test value,
+    share of perfect-foresight value captured, and the rank of each model."""
+
+def bootstrap_values(preds_test: dict, y, value, thresholds: dict, n: int, seed: int) -> pd.DataFrame
+    """Resample test bookings n times with thresholds fixed; return mean and 95% CI of value and AUC per model,
+    plus the value and AUC difference (and CI) between the final model and the highest-AUC model."""
+
+def risk_bands(p, t_medium, t_high) -> pd.Series
+    """Return low / medium / high labels (categorical, ordered)."""
+```
+
+- `t_medium` = best threshold on valid at (`recovery`, `friction`).
+- `t_high` = best threshold on valid at (`recovery`, `strict_friction`).
+- If `t_high < t_medium`, set `t_high = t_medium` and log a warning.
+
+## B6. The `model` stage (in `pipeline.py`, registered as `model`)
+
+`run_model(figures=True, quick=False)` must stay short. It calls the functions above in this order and times each step with the existing `timed` helper. Log row counts at every step.
+
+1. **Load:** data plus segments. Log split sizes and cancellation rates per split (expected 0.362 / 0.335 / 0.412).
+2. **Baseline:** rate table predictions for valid and test.
+3. **Tune:** logistic regression, random forest and LightGBM with `model.tuning` (or `quick_tuning` with `--quick`). Save the tuning table.
+4. **Segment feature check:** refit the best LightGBM with and without `segment_id`. Report the validation AUC difference; it is expected to be small, and this documents the integration either way.
+5. **Imbalance comparison:** logistic regression and LightGBM with `none`, `class_weight` and `smote`. Report test AUC, Brier and mean predicted probability. The expectation is that AUC barely moves while calibration gets worse, which is why we calibrate instead of resampling. Keep `none` for the final models unless validation value clearly favours another method.
+6. **Calibrate:** for each tuned model, fit sigmoid and isotonic on valid. Keep the method with the lower validation Brier score per model.
+7. **Decisions:**
+   - On valid, choose `t_medium` and `t_high` per model.
+   - Compute test value for every model plus the reference values (act on everyone, perfect foresight).
+   - Build the full sensitivity table.
+   - **Final model** = highest *validation* policy value at the default costs. It need not be the highest-AUC model; say which one won and why.
+8. **Test evaluation, once:** metrics table for all models and baselines, reliability tables and the bootstrap.
+9. **Leakage audit:** all scenarios with the final LightGBM settings.
+10. **Explain:**
+    - SHAP global importance and beeswarm for LightGBM (always), and for the final model if it is a different one.
+    - Reason text for the final model.
+11. **Lite model:** B3, including the template file and the ablation.
+12. **Nightly check:** for the test period, expand bookings to nights (`occupancy.expand_nights`). Per hotel and night, compare expected cancelled rooms (sum of calibrated p) with actual cancelled rooms, for the final model and the rate table. Report the mean absolute error and the bias in rooms. This checks whether the probabilities add up correctly, which the overbooking plan later depends on.
+13. **Predictions file:** `data/processed/predictions.parquet` for **all** bookings, with columns:
+    - `booking_id`, `split`, `p_raw`, `p_cal`, `risk_band`, `action`, `reason_1`…`reason_3`, `p_lite`
+    - `in_sample` (true for train rows, whose predictions are optimistic)
+    - Reasons are needed for valid and test only; train rows may leave them empty to save time.
+14. **Save models:** `cancel_model.joblib` (final, calibrated) and `cancel_model_lite.joblib`, each with `_meta.json` holding the feature lists, thresholds, cost assumptions, test metrics, git hash and date.
+15. **Figures, tables, summary** (B7–B9).
+
+Runtime target: under 6 minutes for the full run on a laptop, under 60 s with `--quick`. Use `n_jobs=-1` for the random forest and LightGBM.
+
+### Expected results (from a prototype; investigate, don't force, if yours differ by more than about ±0.02 AUC)
+
+| Check | Expected |
 | --- | --- |
-| meal | `meal_BB`, `meal_HB`, `meal_FB`, `meal_SC` |
-| parking | `parking` (required_car_parking_spaces > 0) |
-| requests | `req_0`, `req_1`, `req_2plus` |
-| stay length | `short_stay` (1–2 nights), `medium_stay` (3–4), `long_stay` (5+) |
-| weekend | `weekend_stay` (any weekend night) |
-| party | `solo` (1 adult, no children), `couple` (2 adults, no children), `family` (children or babies > 0), `group_adults` (3+ adults, no children) |
-| season | `peak`, `shoulder`, `off` (from `engineered.seasons`) |
-| hotel | `resort`, `city` |
-| room | `room_A`, `room_D`, `room_E`, `room_other` |
+| Rate-table baseline, test AUC | ≈ 0.68 |
+| Logistic regression / random forest / LightGBM (core), test AUC | ≈ 0.84 / 0.84 / 0.845 (tuning may move these by ±0.01) |
+| Leakage: random split (core LightGBM) | ≈ 0.91, i.e. ~+0.07 of fake gain |
+| Leakage: + country | ≈ 0.88; full set ≈ 0.88 |
+| Leakage: + late features only | ≈ 0.845–0.85 (small gain) |
+| Leakage: target leak (`reservation_status`) | ≈ 1.00 |
+| Lite LightGBM without / with `advance_paid` | ≈ 0.71 / 0.77 |
+| Policy value at recovery 0.30, friction 0.15 (test) | act on everyone ≈ €0.63M; rate table ≈ €0.71M; models ≈ €0.99M–1.05M |
+| Which model earns most | In the prototype, **logistic regression earned the most despite the lowest AUC of the three**. Your bootstrap decides whether the gap is real; report it either way |
 
-Rules whose antecedent and consequent share an item group are dropped. Zero-night (day-use) bookings are excluded from baskets.
+## B7. Figures (`outputs/figures/`, 150 dpi, via `erfp.viz`)
 
-## B4. `src/erfp/segment.py` — required public API
-
-1. `cluster_matrix(df) -> pd.DataFrame` — builds `segmentation.cluster_features`: `log_lead_time = log1p(lead_time)`, `log_total_nights = log1p(total_nights)`, `log_adr = log1p(adr)`, others as in the clean table. No target or leakage column may appear (call `assert_no_leakage`).
-2. `fit_mask(df) -> pd.Series` — rows used for fitting: train period, and (per config) not `is_duplicate_row`, not `is_complimentary`.
-3. `select_k(X_fit) -> pd.DataFrame` — for each k in `k_range`: inertia, silhouette (on a `silhouette_sample` random sample, seed from config), Davies–Bouldin, smallest segment share, `all_segments_ge_min` (bool). Fits `StandardScaler` then `KMeans(n_init, random_state=seed)`.
-4. **Choosing k (you, Claude Code, do this once):** run `select_k`, then choose k among values where `all_segments_ge_min` is true, balancing the elbow, a high silhouette, a low Davies–Bouldin index and interpretability (prefer 4–5 if they qualify and are interpretable). Write the value into `config.yaml` (`segmentation.chosen_k`) and record the reasoning in the summary's "Deviations and notes". A preliminary run on this data (≈54,300 fit rows) gave modest silhouettes (≈0.18–0.37) and every k from 2 to 7 meeting the 5% rule; k = 2 scores best on silhouette but is too coarse to act on (it mostly splits families from everyone else), while k = 5 has a local Davies–Bouldin dip and interpretable groups. Treat this only as a guide.
-5. `fit_segments(df) -> dict` — fits scaler + K-Means with `chosen_k` on the fit rows; **relabels clusters by descending size** (segment 0 = largest) so ids are stable; returns `{"scaler", "kmeans", "features", "k", "n_fit_rows", "fit_max_arrival"}`; saved to `outputs/models/segmenter.joblib`.
-6. `assign_segments(df, model) -> pd.DataFrame` — `booking_id, segment_id, segment_name` for **every** booking; complimentary bookings get `segment_id = -1`, name "Complimentary (ADR = 0)". Names come from `segmentation.names`; if a name is missing use `"Segment {id}"`. **Naming (you do this once):** after the first run, read `segment_profiles.csv`, give each segment a short plain name grounded in its numbers (e.g. "Last-minute direct couples"), write them to `segmentation.names`, rerun.
-7. `rfm_scores(df) -> pd.DataFrame` — `booking_id, R, F, M, rfm_code` ("R-F-M"), `rfm_total`, `rfm_tier`; quantile cut-points for R and M fitted on train-period rows and applied to all; R reversed (shortest lead time = 5).
-8. `segment_profiles(df_with_segments) -> pd.DataFrame` — per segment (and per segment × hotel): bookings, share, median lead time, mean nights, mean ADR, mean guests, family share, mean special requests, agent share, repeat-guest share, parking share, cancellation rate, revenue share, top market segment, top distribution channel, mean `rfm_total`.
-9. `stability(X_fit, k) -> pd.DataFrame` — Adjusted Rand Index between the seed-42 labels and each seed in `stability_seeds`; plus ARI between K-Means and `AgglomerativeClustering(linkage="ward")` on an `agglomerative_sample` subsample.
-10. `segment_vs_market(df_with_segments) -> pd.DataFrame` — cross-tab of segment × `market_segment`, row-normalised.
-
-Save `data/processed/segments.parquet` with `booking_id, segment_id, segment_name, R, F, M, rfm_code, rfm_total, rfm_tier`.
-
-## B5. `src/erfp/rules.py` — required public API
-
-1. `build_baskets(df) -> pd.DataFrame` — boolean item matrix from B3 for stayed, non-day-use bookings; also returns item → group mapping.
-2. `support_sweep(baskets) -> pd.DataFrame` — for each `min_support_sweep` value: number of frequent itemsets by Apriori and by FP-Growth (must be equal), number of general rules, runtime of each algorithm.
-3. `mine_rules(baskets, min_support) -> pd.DataFrame` — Apriori itemsets (antecedent length ≤ `max_antecedent_len`) → `association_rules`; adds `antecedent_groups`, `consequent_group`; drops rules sharing an item group; columns: antecedents (as readable strings), consequents, support, confidence, lift, leverage, conviction.
-4. `general_rules(rules)` and `upsell_rules(rules)` — filters from `rules.general` and `rules.upsell` (upsell = single consequent in `upsell_items`). **Remove redundant rules:** drop a rule when a rule with the same consequent and a subset antecedent has lift within 5% of it.
-5. `rules_by_group(baskets) -> pd.DataFrame` — top 3 non-redundant upsell rules (by lift) within each season (`peak`, `shoulder`, `off`) and within each segment (join on booking_id).
-6. `propose_packages(upsell) -> pd.DataFrame` — the top `n_packages` non-redundant upsell rules with support ≥ `min_support`, preferring different consequents; columns: `package_name` (generated from items, e.g. "Peak long-stay resort + Half board"), `target` (antecedent in words), `adds` (consequent), support, confidence, lift, `bookings_matching` (count).
-
-A preliminary run found ≈2,250 frequent itemsets at 2% support and upsell rules such as long peak-season resort stays → half board (lift ≈ 2.6) and short resort stays → parking (lift ≈ 2.3); treat as a guide only.
-
-## B6. Figures (`outputs/figures/`)
-
-Same style rules as before (titles, units, hotel colours where hotels appear, 150 dpi).
+Add the plotting functions to `viz.py` plus `make_model_figures(...)`. Use plain feature names (no `cat__` prefixes) and percentages for rates.
 
 | File | Content |
 | --- | --- |
-| `seg_01_k_selection.png` | Three panels vs k: inertia (elbow), silhouette, Davies–Bouldin; chosen k marked; k failing the 5% rule shown hollow |
-| `seg_02_pca_clusters.png` | PCA (2 components) scatter of a 10,000-row fit sample coloured by segment, with explained-variance % in axis labels |
-| `seg_03_segment_profiles.png` | Heatmap: segments × profile features, coloured by standardised mean, annotated with raw means |
-| `seg_04_segment_value.png` | Per segment: share of bookings, cancellation rate, share of revenue (grouped bars), split by hotel |
-| `seg_05_segments_vs_market.png` | Heatmap of the row-normalised segment × market_segment cross-tab |
-| `seg_06_rfm_tiers.png` | Bookings and cancellation rate by RFM tier, by hotel |
-| `rules_01_support_sweep.png` | Itemsets and rules vs min support; Apriori vs FP-Growth runtime |
-| `rules_02_rule_scatter.png` | Support vs confidence for all rules, colour = lift; upsell rules highlighted, top 5 labelled |
-| `rules_03_packages.png` | Horizontal bar chart of the proposed packages: label `target → add-on`, bar = lift, confidence and support annotated (replaces the earlier networkx graph) |
+| `model_01_leakage_audit.png` | Horizontal bars of test AUC per scenario, honest bar highlighted, inflation labelled (e.g. "+0.07") |
+| `model_02_roc_pr.png` | Test ROC and precision–recall curves: rate table, the three models, lite model |
+| `model_03_calibration.png` | Reliability curves, raw vs calibrated, for the final model and LightGBM, with the diagonal; Brier and ECE in the legend |
+| `model_04_auc_vs_value.png` | **Headline figure.** x = test AUC, y = test policy value (EUR) at default costs, one labelled point per model, with lines for "act on everyone" and "perfect foresight" |
+| `model_05_value_sensitivity.png` | Test value vs friction (recovery 0.30) per model, plus "act on everyone" |
+| `model_06_threshold_curve.png` | Final model: test value vs threshold, with `t_medium` and `t_high` marked |
+| `model_07_shap_importance.png` | Top 15 original columns by mean absolute SHAP value (LightGBM, and the final model if different, side by side) |
+| `model_08_shap_beeswarm.png` | SHAP beeswarm, top 12 one-hot-level features with readable names |
+| `model_09_risk_bands.png` | Per hotel: test bookings per band (bars) and actual cancel rate per band (line) |
+| `model_10_lite_vs_full.png` | AUC and share of the full model's policy value kept: full, lite, lite + `advance_paid` (hatched, "artifact, not used") |
+| `model_11_nightly_check.png` | Resort Hotel, test period: expected vs actual cancelled rooms per night (final model and rate table) |
+| `model_12_imbalance.png` | Test AUC and Brier for none / class_weight / smote (logistic regression and LightGBM) |
 
-## B7. Tables (`outputs/tables/`)
+## B8. Tables and artifacts
 
-`seg_k_selection.csv`, `segment_profiles.csv` (overall and by hotel), `segment_stability.csv`, `segment_vs_market.csv`, `rfm_summary.csv` (by tier and hotel: bookings, cancellation rate, mean revenue), `rules_sweep.csv`, `rules_general.csv` (top 50 by lift), `rules_upsell.csv` (all non-redundant), `rules_by_group.csv`, `packages.csv`.
+`outputs/tables/`:
+- `model_split_summary.csv`
+- `model_tuning.csv`
+- `model_segment_feature.csv`
+- `model_imbalance.csv`
+- `model_calibration.csv` (method choice and Brier per model)
+- `model_reliability.csv`
+- `model_comparison.csv` (all test metrics, thresholds and value per model)
+- `model_value_sensitivity.csv`
+- `model_value_bootstrap.csv`
+- `model_leakage_audit.csv`
+- `model_shap_global.csv`
+- `model_risk_bands.csv` (per hotel × band: bookings, share, actual cancel rate, share of booking value)
+- `model_lite.csv`
+- `model_nightly_check.csv`
+- `model_reason_examples.csv` (10 test bookings: 4 high, 3 medium, 3 low, with p, band, action and reasons)
 
-## B8. The `segment` stage
+Other outputs:
+- `data/processed/predictions.parquet`
+- `outputs/models/cancel_model.joblib` and `cancel_model_lite.joblib`, each with `_meta.json`
+- `outputs/templates/booking_log_template.csv`
 
-`python -m erfp segment [--no-figures]`, each step in `timed(...)`:
+## B9. Summary section (stage `model`)
 
-1. Load clean table; build cluster matrix; fit mask (log row counts: train, minus duplicates, minus complimentary).
-2. `select_k` → `seg_k_selection.csv`. If `chosen_k` is null, stop with a clear message asking for k to be set (first run only).
-3. `fit_segments` → model; `assign_segments`; `rfm_scores`; save `segments.parquet`.
-4. Profiles, stability, segment × market, RFM summary.
-5. Baskets, support sweep, rules, upsell, by-group rules, packages.
-6. Figures (unless `--no-figures`).
-7. Write the `segment` section of `outputs/summary.md` (B9).
+Write it with `write_summary_section("model", ...)`. Sections:
 
-Target runtime: under 90 seconds.
-
-## B9. Summary section (stage `segment`)
-
-1. **Run info** — time, git hash, versions (add mlxtend), runtime per step.
-2. **Fit data** — rows in train period, after removing duplicates, after removing complimentary; features used; features kept for profiling only and why.
-3. **Choosing k** — the k-selection table, chosen k and the reasoning.
-4. **Segments** — profile table (overall), sizes by hotel, plain-language one-line description of each segment.
-5. **Quality checks** — stability ARI per seed and mean; ARI vs agglomerative; what the cross-tab with market segments shows (one or two sentences).
-6. **RFM** — tier summary table and how tiers relate to cancellation.
-7. **Association rules** — support sweep table (Apriori = FP-Growth check), counts of general and upsell rules, top 10 upsell rules.
-8. **Packages** — the packages table with a one-line pitch for each.
-9. **Hand-off** — `segments.parquet` columns and which later stages use them.
-10. **Figures** — list.
-11. **Deviations and notes** — the code writes "None"; you edit it at the end (include the k choice reasoning and naming).
-
-Format numbers as in the prepare section (thousands separators, rates to 4 decimals, no scientific notation).
+1. Run info (UTC, git hash, versions, timing per step)
+2. Data and splits (sizes, cancellation rate per split, note on the upward drift)
+3. Baseline and tuned models (tuning winners, the segment-feature check)
+4. Imbalance comparison (one-sentence conclusion)
+5. Calibration (method per model, Brier before and after)
+6. **Test results:** `model_comparison` table
+7. **Money view:**
+   - default-cost values against the reference values
+   - thresholds
+   - which model is final and why
+   - bootstrap CIs
+   - the sensitivity table condensed to the winner per (recovery, friction)
+   - one plain sentence answering "does the highest-AUC model earn the most?"
+8. **Leakage audit** (table, and one sentence per scenario on why it inflates)
+9. **What drives cancellations** (top 10 SHAP columns in plain words; flag that `deposit_type = Non Refund` reflects the recording artifact, not the effect of deposits)
+10. Risk bands and actions (table; reason examples)
+11. Lite model (AUC, value kept, ablation, template path)
+12. Nightly check (MAE and bias)
+13. Hand-off: files and columns, and which later stages use them:
+    - `predictions.parquet` goes to the overbooking/channel plan and the app
+    - the thresholds go to the app
+    - the lite model goes to the app's upload path
+14. Figures (list every file)
+15. Deviations and notes
 
 ## B10. Notebook and tests
 
-**`notebooks/02_segments_and_packages.ipynb`** — reads outputs (runs the stage if missing). Sections, each with a short interpretation from the actual numbers: why segment bookings (not customers); features and why rare flags are profile-only; choosing k (seg_01); segments and personas (seg_02, seg_03, profile table); value of each segment (seg_04); data-driven vs the hotel's own labels (seg_05); stability; RFM tiers (seg_06); baskets and item groups; support sweep and Apriori vs FP-Growth (rules_01); rules (rules_02); packages (rules_03, packages table); what later stages use. Build with `nbformat`, execute in place, commit with outputs.
+**`notebooks/03_cancellation_model.ipynb`** displays and explains in plain language, with no logic of its own. It loads tables and figures and walks through the following, then is executed in place:
+- leakage, then models, then calibration, then the money view (the headline), then explanations, then bands, then the lite model
+- 3 sample bookings with their reasons
 
-**`tests/test_segment.py`** — fixtures read `segments.parquet`, the model and tables (skip with a clear message if missing). Required:
+**`tests/test_model.py`**, run on small data (`--quick` settings or a sample):
+1. No column from `columns.leakage`, `columns.late` or `country` in the honest feature matrix.
+2. Train/valid/test masks don't overlap; their dates follow `splits`.
+3. `rate_table_predict` returns train cell rates, with the overall rate for unseen cells.
+4. `policy_value` matches a hand-computed 5-booking example; threshold 1.01 gives 0; threshold 0 equals "act on everyone".
+5. `best_threshold` returns a value from the grid, and its value is ≥ the value at every other grid point.
+6. `reference_values`: perfect foresight ≥ every model's value on the same data.
+7. `risk_bands` gives ordered categories, and `t_high ≥ t_medium` is enforced.
+8. One-hot to original column mapping (`cat__deposit_type_Non Refund` → `deposit_type`, `hc_agent__agent_9` → `agent`, `num__lead_time` → `lead_time`).
+9. `reason_text` returns at most `n` reasons, all with positive SHAP value, formatted from `reason_labels`.
+10. The calibrated model's probabilities lie in [0, 1], and calibration does not change the validation AUC by more than 0.01.
+11. `lite_frame` from the template and from the dataset produce the same columns in the same order; the weekend-share check (≥ 99% agreement).
+12. The template CSV exists with exactly `lite.template_columns`.
+13. `predictions.parquet` has one row per booking (119,208) with `p_cal` in [0, 1] and valid bands.
+14. The SMOTE path only resamples training rows (valid and test sizes unchanged).
+15. Saved model round-trip: load the joblib file, predict on 100 rows, get identical probabilities.
 
-1. `segments.parquet` has one row per clean booking, unique `booking_id`, no missing values.
-2. Every complimentary booking has `segment_id = -1`; no non-complimentary booking does.
-3. Model metadata: `fit_max_arrival ≤ splits.train_end`; `n_fit_rows` equals the count from `fit_mask`.
-4. Cluster features contain no leakage column and not the target.
-5. `chosen_k` lies within `k_range`, and every non-complimentary segment holds ≥ `min_segment_share` of the fit rows.
-6. Segment ids are ordered by descending fit-row size.
-7. `seg_k_selection.csv` covers every k in `k_range`; inertia decreases with k.
-8. Stability: mean ARI across seeds ≥ 0.7 (if not, the test should fail and the summary should explain).
-9. RFM: R, F, M within their ranges; `rfm_total = R + F + M`; Spearman correlation between `lead_time` and R is negative.
-10. Rules: Apriori and FP-Growth itemset counts are equal at every swept support; every upsell rule has a single consequent in `upsell_items`, confidence ≥ 0.2 and lift ≥ 1.5; no rule's antecedent and consequent share an item group.
-11. `packages.csv` has `n_packages` rows, each with support ≥ `min_support`.
-12. The `segment` section exists in `outputs/summary.md` and the `prepare` section is unchanged.
+## B11. Commit plan (do not push)
 
-## B11. Finish and report
+1. `model: add config, dependencies and template folder`
+2. `model: add lite features and booking-log template`
+3. `model: add decision values, thresholds and bootstrap`
+4. `model: add training, tuning, calibration and leakage audit`
+5. `model: add explanations and reason text`
+6. `model: add figures`
+7. `model: add stage, tests, notebook and summary`
+8. `model: update CLAUDE.md completed stages` (add a `model` line under "Completed stages" with the headline numbers)
 
-1. Run `python -m erfp segment` (twice: once to see k selection, once after setting `chosen_k` and `names`), `pytest`, and execute the notebook. Fix failures.
-2. Edit "Deviations and notes" in the `segment` section.
-3. Set the README workflow row "Segmentation and package rules" to "done" with its command.
-4. Update Part A of this file: add `segment` to "Completed stages" with a one-line result.
-5. Commit in logical steps (`segment: add RFM scoring and clustering`, `segment: add profiles and stability checks`, `segment: add baskets and association rules`, `segment: add package proposals`, `segment: add figures`, `segment: add stage, tests, notebook and summary`). Do not push.
-6. Reply with: `pytest` result; runtime; the k-selection table and chosen k with reasoning; the segment names with sizes and cancellation rates; mean stability ARI and ARI vs agglomerative; the top 5 upsell rules; the packages table; the full "Deviations and notes"; the list of commits.
+## B12. Finish and report
+
+Copy every number from the output files, not from memory. Reply with:
+
+1. `pytest` result and the full-run time (per step).
+2. Tuning winners (one line per model) and the segment-feature result.
+3. `model_comparison` (test): AUC, PR AUC, Brier, ECE, thresholds and policy value per model and baseline, plus the reference values.
+4. **Money verdict:** final model, why, bootstrap CI of the value difference vs the highest-AUC model, and the winner per sensitivity setting.
+5. The leakage audit table.
+6. Top 10 SHAP drivers (plain words).
+7. Risk bands table per hotel.
+8. Lite model: AUC with and without `advance_paid`, and value kept.
+9. Nightly check: MAE and bias.
+10. Deviations and notes.
+11. Commits.
 
 ### Acceptance checklist
 
-- [ ] `python -m erfp segment` runs end to end in under 90 s
-- [ ] `pytest` passes (prepare tests included)
-- [ ] Every booking has a segment; complimentary = −1; ids ordered by size
-- [ ] k chosen with documented reasoning; all segments ≥ 5% of fit rows
-- [ ] Stability mean ARI ≥ 0.7
-- [ ] Apriori and FP-Growth agree; no same-group or redundant rules
-- [ ] 3–4 packages with plain names and pitches
-- [ ] 9 figures readable; notebook executed with outputs
-- [ ] Summary section complete; prepare section unchanged
+- [ ] `python -m erfp model` runs end to end (< 6 min; `--quick` < 60 s)
+- [ ] `pytest` passes (prepare + segment + model)
+- [ ] Models fit on train only; calibration and thresholds on valid only; test used once
+- [ ] Leakage audit shows all 7 scenarios with inflation vs honest
+- [ ] Final model chosen by validation money value, with the reason stated; bootstrap CI reported
+- [ ] Sensitivity table and the AUC-vs-value figure saved
+- [ ] SHAP plots use readable original names; reason text works for test bookings
+- [ ] Lite model saved; template CSV written; advance-paid ablation reported and explained
+- [ ] `predictions.parquet` covers all 119,208 bookings
+- [ ] 12 figures, 15 tables, notebook executed, summary section complete, other sections untouched
