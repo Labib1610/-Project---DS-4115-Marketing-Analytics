@@ -886,17 +886,29 @@ def _ece_from_preds(y, p, bins: int = 10) -> float:
 
 
 def fig_model_leakage_audit(leakage: "pd.DataFrame") -> plt.Figure:
-    """model_01: horizontal bars of test AUC per scenario; honest highlighted, inflation labelled."""
+    """model_01: horizontal bars of test AUC per scenario; baselines highlighted, inflation labelled.
+
+    honest_dedup is placed directly next to random_split_dedup so the de-duplicated
+    pair can be read together.
+    """
     set_style()
-    d = leakage.sort_values("test_auc")
-    fig, ax = plt.subplots(figsize=(10, 5))
-    colors = ["#2a9d8f" if s == "honest" else "#8d99ae" for s in d["scenario"]]
+    # Fixed order (plotted bottom-to-top) that keeps each dedup scenario beside its baseline.
+    order = ["target_leak", "random_split", "full", "with_country", "late_features",
+             "random_split_dedup", "honest_dedup", "honest"]
+    d = leakage.set_index("scenario").reindex([s for s in order if s in leakage["scenario"].values])
+    d = d.reset_index()
+    baselines = {"honest", "honest_dedup"}
+    colors = ["#2a9d8f" if s in baselines else "#8d99ae" for s in d["scenario"]]
+    fig, ax = plt.subplots(figsize=(10, 5.5))
     bars = ax.barh(d["scenario"], d["test_auc"], color=colors)
     ax.set_xlabel("Test ROC AUC")
     ax.set_xlim(0.6, 1.02)
-    ax.set_title("Leakage audit — evaluation choices inflate AUC (honest = green)")
-    for bar, inf in zip(bars, d["inflation_vs_honest"]):
-        label = "honest" if abs(inf) < 1e-9 else f"+{inf:.3f}"
+    ax.set_title("Higher is not better: how evaluation choices inflate AUC (baselines = green)")
+    for bar, row in zip(bars, d.itertuples()):
+        if row.scenario in baselines:
+            label = "baseline"
+        else:
+            label = f"+{row.inflation:.3f} vs {row.baseline}"
         ax.text(bar.get_width() + 0.004, bar.get_y() + bar.get_height() / 2,
                 label, va="center", fontsize=8)
     fig.tight_layout()

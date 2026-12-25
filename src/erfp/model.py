@@ -349,18 +349,19 @@ def leakage_audit(df: pd.DataFrame, masks: dict, lgb_params: dict) -> pd.DataFra
         }
 
     tr, te = masks["train"], masks["test"]
+    dedup = (df["is_duplicate_row"] == 0).to_numpy()
     rows = []
     for sc in scenarios:
         numeric, categorical, high_card = _scenario_columns(sc)
         if sc in ("random_split", "random_split_dedup"):
-            pool = df
-            if sc == "random_split_dedup":
-                pool = df[df["is_duplicate_row"] == 0]
+            pool = df[df["is_duplicate_row"] == 0] if sc == "random_split_dedup" else df
             rng = np.random.default_rng(seed)
             idx = rng.permutation(len(pool))
             n_test = int(len(pool) * test_share)
             test_df = pool.iloc[idx[:n_test]]
             train_df = pool.iloc[idx[n_test:]]
+        elif sc == "honest_dedup":
+            train_df, test_df = df.loc[tr & dedup], df.loc[te & dedup]
         else:
             train_df, test_df = df.loc[tr], df.loc[te]
         res = _fit_eval(train_df, test_df, numeric, categorical, high_card)
@@ -368,10 +369,18 @@ def leakage_audit(df: pd.DataFrame, masks: dict, lgb_params: dict) -> pd.DataFra
         rows.append(res)
         _log.info("leakage_audit %s: test AUC %.4f (n_train=%d)", sc, res["test_auc"], res["n_train"])
 
-    out = pd.DataFrame(rows)
-    honest = float(out.loc[out["scenario"] == "honest", "test_auc"].iloc[0])
-    out["inflation_vs_honest"] = (out["test_auc"] - honest).round(4)
-    cols = ["scenario", "test_auc", "pr_auc", "brier", "n_train", "n_test", "inflation_vs_honest"]
+    out = pd.DataFrame(rows).set_index("scenario")
+    honest = float(out.loc["honest", "test_auc"])
+    honest_dedup = float(out.loc["honest_dedup", "test_auc"]) if "honest_dedup" in out.index else honest
+    # random_split_dedup is compared against the de-duplicated honest baseline;
+    # every other scenario is compared against the full honest baseline.
+    out["baseline"] = ["honest_dedup" if sc == "random_split_dedup" else "honest"
+                       for sc in out.index]
+    base_auc = out["baseline"].map({"honest": honest, "honest_dedup": honest_dedup})
+    out["inflation"] = (out["test_auc"] - base_auc).round(4)
+    out = out.reset_index()
+    cols = ["scenario", "test_auc", "pr_auc", "brier", "n_train", "n_test",
+            "baseline", "inflation"]
     return out[cols]
 
 

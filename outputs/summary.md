@@ -313,13 +313,13 @@ None
 <!-- /stage:segment -->
 
 <!-- stage:model -->
-## Model Stage — 2026-12-25T17:54:06+00:00  git d19c96f
+## Model Stage — 2026-12-25T18:33:08+00:00  git 296057c
 
 ### 1. Run Info
-- UTC: 2026-12-25T17:54:06+00:00  (quick=False)
-- Git: d19c96f
+- UTC: 2026-12-25T18:33:08+00:00  (quick=False)
+- Git: 296057c
 - Python 3.12.3 · scikit-learn 1.10.0 · lightgbm 4.7.0
-- Timing (s): {'1_load': 0.05, '2_baseline': 0.05, '3_tune': 33.95, '4_segment_check': 1.02, '5_imbalance': 9.84, '6_calibrate': 1.78, '7_decisions': 0.22, '8_test_eval': 7.57, '9_leakage': 3.3, '10_explain': 1.34, '11_lite': 2.49, '12_nightly': 0.5, '13_predictions': 12.86, '14_save': 0.29, '15_figures': 2.04}
+- Timing (s): {'1_load': 0.04, '2_baseline': 0.05, '3_tune': 34.56, '4_segment_check': 1.12, '5_imbalance': 9.68, '6_calibrate': 1.7, '7_decisions': 0.22, '8_test_eval': 7.69, '9_leakage': 3.98, '10_explain': 1.54, '11_lite': 3.54, '12_nightly': 0.5, '13_predictions': 12.59, '14_save': 0.34, '15_figures': 2.09}
 
 ### 2. Data and Splits
 | split   |   bookings |   cancel_rate |
@@ -393,21 +393,26 @@ None
 |        0.5 |       0.3  | logreg   |      1.62592e+06 |              0.545 |
 
 ### 8. Leakage Audit
-| scenario           |   test_auc |   pr_auc |   brier |   n_train |   n_test |   inflation_vs_honest |
-|:-------------------|-----------:|---------:|--------:|----------:|---------:|----------------------:|
-| honest             |     0.8436 |   0.8124 |  0.1622 |     78589 |    27830 |                0      |
-| late_features      |     0.8501 |   0.8188 |  0.1597 |     78589 |    27830 |                0.0065 |
-| with_country       |     0.8844 |   0.8451 |  0.1473 |     78589 |    27830 |                0.0408 |
-| full               |     0.8872 |   0.8498 |  0.1453 |     78589 |    27830 |                0.0436 |
-| random_split       |     0.8978 |   0.869  |  0.1187 |     89406 |    29802 |                0.0542 |
-| random_split_dedup |     0.845  |   0.7041 |  0.1336 |     65421 |    21807 |                0.0014 |
-| target_leak        |     1      |   1      |  0      |     78589 |    27830 |                0.1564 |
+| scenario           |   test_auc |   pr_auc |   brier |   n_train |   n_test | baseline     |   inflation |
+|:-------------------|-----------:|---------:|--------:|----------:|---------:|:-------------|------------:|
+| honest             |     0.8436 |   0.8124 |  0.1622 |     78589 |    27830 | honest       |      0      |
+| honest_dedup       |     0.7954 |   0.6663 |  0.1772 |     55596 |    21850 | honest       |     -0.0482 |
+| late_features      |     0.8501 |   0.8188 |  0.1597 |     78589 |    27830 | honest       |      0.0065 |
+| with_country       |     0.8844 |   0.8451 |  0.1473 |     78589 |    27830 | honest       |      0.0408 |
+| full               |     0.8872 |   0.8498 |  0.1453 |     78589 |    27830 | honest       |      0.0436 |
+| random_split       |     0.8978 |   0.869  |  0.1187 |     89406 |    29802 | honest       |      0.0542 |
+| random_split_dedup |     0.845  |   0.7041 |  0.1336 |     65421 |    21807 | honest_dedup |      0.0496 |
+| target_leak        |     1      |   1      |  0      |     78589 |    27830 | honest       |      0.1564 |
 
-- *honest*: time split, core honest features — the trustworthy number.
+**The main leak is time, not duplicates.** Random splitting lifts AUC by about +0.054 on the full data and +0.050 after de-duplication — a similar ~+0.05–0.06 either way. So the inflation comes from training on the future (the test period cancels more; the upward drift is handed to the model), not from duplicate rows.
+Duplicates instead inflate the *honest* score itself: honest 0.844 vs honest_dedup 0.795, because identical group-cancellation rows that appear in both train and test are trivially easy to predict. The de-duplicated honest AUC (~0.80) is the most conservative read of real skill.
+
+- *honest*: time split, core honest features — the headline number.
+- *honest_dedup*: honest, but fitted/evaluated on de-duplicated rows — removes the easy duplicate group cancellations, so it sits below honest.
 - *late_features*: adds booking_changes/waiting-list (known only near arrival) — small gain.
 - *with_country / full*: country leaks outcome (PRT cancels far more) — inflates AUC.
-- *random_split*: shuffles time, so duplicates of cancelled group bookings land in both train and test — big fake gain.
-- *random_split_dedup*: same shuffle but duplicates removed — the inflation disappears, confirming the leak was duplicate rows, not a real gain.
+- *random_split*: shuffles time → trains on the future (and on duplicate twins) — big fake gain vs honest.
+- *random_split_dedup*: random split with duplicates removed — still inflated vs honest_dedup, confirming the time shuffle itself is the leak.
 - *target_leak*: reservation_status encodes the outcome — AUC ≈ 1.0.
 
 ### 9. What Drives Cancellations

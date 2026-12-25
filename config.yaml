@@ -195,8 +195,8 @@ model:
   n_reasons: 3                   # reasons shown per booking
   bootstrap_samples: 500
   leakage_audit:                 # every scenario uses the same LightGBM settings (best tuned)
-    scenarios: [honest, late_features, with_country, full, random_split,
-                random_split_dedup, target_leak]
+    scenarios: [honest, honest_dedup, late_features, with_country, full,
+                random_split, random_split_dedup, target_leak]
     random_split_test_share: 0.25
     target_leak_column: reservation_status
 

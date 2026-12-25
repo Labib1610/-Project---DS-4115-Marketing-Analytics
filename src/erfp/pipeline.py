@@ -1156,13 +1156,32 @@ def _build_model_summary(
 
     lines.append("### 8. Leakage Audit")
     lines.append(leakage.round(4).to_markdown(index=False))
-    lines.append("\n- *honest*: time split, core honest features — the trustworthy number.")
+    _lk = leakage.set_index("scenario")["test_auc"]
+
+    def _auc(sc):
+        return float(_lk[sc]) if sc in _lk.index else float("nan")
+    rs_inf = _auc("random_split") - _auc("honest")
+    rsd_inf = _auc("random_split_dedup") - _auc("honest_dedup")
+    lines.append(
+        f"\n**The main leak is time, not duplicates.** Random splitting lifts AUC by about "
+        f"+{rs_inf:.3f} on the full data and +{rsd_inf:.3f} after de-duplication — a similar "
+        f"~+0.05–0.06 either way. So the inflation comes from training on the future (the test "
+        f"period cancels more; the upward drift is handed to the model), not from duplicate rows."
+    )
+    lines.append(
+        f"Duplicates instead inflate the *honest* score itself: honest {_auc('honest'):.3f} vs "
+        f"honest_dedup {_auc('honest_dedup'):.3f}, because identical group-cancellation rows that "
+        f"appear in both train and test are trivially easy to predict. The de-duplicated honest AUC "
+        f"(~{_auc('honest_dedup'):.2f}) is the most conservative read of real skill."
+    )
+    lines.append("\n- *honest*: time split, core honest features — the headline number.")
+    lines.append("- *honest_dedup*: honest, but fitted/evaluated on de-duplicated rows — removes the "
+                 "easy duplicate group cancellations, so it sits below honest.")
     lines.append("- *late_features*: adds booking_changes/waiting-list (known only near arrival) — small gain.")
     lines.append("- *with_country / full*: country leaks outcome (PRT cancels far more) — inflates AUC.")
-    lines.append("- *random_split*: shuffles time, so duplicates of cancelled group bookings land in "
-                 "both train and test — big fake gain.")
-    lines.append("- *random_split_dedup*: same shuffle but duplicates removed — the inflation "
-                 "disappears, confirming the leak was duplicate rows, not a real gain.")
+    lines.append("- *random_split*: shuffles time → trains on the future (and on duplicate twins) — big fake gain vs honest.")
+    lines.append("- *random_split_dedup*: random split with duplicates removed — still inflated vs "
+                 "honest_dedup, confirming the time shuffle itself is the leak.")
     lines.append("- *target_leak*: reservation_status encodes the outcome — AUC ≈ 1.0.")
     lines.append("")
 
