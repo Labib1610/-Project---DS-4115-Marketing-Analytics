@@ -192,6 +192,7 @@ def test_calibration_valid(df, masks, small_logreg, cfg):
 # ---------------------------------------------------------------------------
 
 def test_lite_frame_consistency(df, cfg):
+    """Template and dataset paths produce the same columns in the same order."""
     from erfp.features import lite_frame
     s = df[df["total_nights"] > 0].sample(1000, random_state=3).reset_index(drop=True)
     cmap = cfg["lite"]["channel_map"]
@@ -207,8 +208,20 @@ def test_lite_frame_consistency(df, cfg):
     Lt = lite_frame(tmpl, from_template=True)
     Ld = lite_frame(s)
     assert list(Lt.columns) == list(Ld.columns)
-    agree = np.mean(np.isclose(Lt["weekend_share"], Ld["weekend_share"], atol=1e-9))
-    assert agree >= 0.99
+
+
+def test_template_weekend_thursday(cfg):
+    """A Thursday 2-night template stay (Thu + Fri nights) has weekend_share 1.0 (BD weekend)."""
+    from erfp.features import lite_frame
+    thursday = pd.Timestamp("2017-06-01")  # a Thursday
+    assert thursday.day_name() == "Thursday"
+    tmpl = pd.DataFrame({
+        "booking_id": [1], "booking_date": [thursday - pd.Timedelta(days=10)],
+        "arrival_date": [thursday], "nights": [2], "adults": [2], "children": [0],
+        "channel": ["direct"], "room_rate": [100], "advance_paid": [0], "status": ["stayed"],
+    })
+    L = lite_frame(tmpl, from_template=True)
+    assert L["weekend_share"].iloc[0] == pytest.approx(1.0)
 
 
 def test_template_csv(cfg):

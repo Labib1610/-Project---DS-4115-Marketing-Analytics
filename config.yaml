@@ -235,6 +235,12 @@ lite:
   # effect is studied causally in a later stage instead.
   exclude_features: [advance_paid]
   property_type_default: resort  # the app's default for a Cox's Bazar resort
+  # Bangladesh weekend is Friday-Saturday, so the weekend NIGHTS are Thursday and
+  # Friday. Template inputs use this; the dataset keeps the source's Sun/Mon rule.
+  template_weekend_nights: ["Thursday", "Friday"]
+  # room_rate in the template is in the hotel's own currency (the model is
+  # scale-tolerant; it was trained on the dataset's ADR in EUR).
+  room_rate_currency_note: "hotel's own currency"
 
 reason_labels:                   # original column -> plain label for reason text
   lead_time: "Booked {value:.0f} days ahead"

@@ -79,25 +79,36 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-# Weekend nights in this dataset: the reconstructed arrival_date sits one day
-# ahead of the true calendar date used to flag weekend nights, so a true
-# Saturday/Sunday night falls on the stored arrival_date's weekday Sunday(6) or
-# Monday(0). Counting these reproduces stays_in_weekend_nights exactly.
-_WEEKEND_WEEKDAYS = (6, 0)
+_WEEKDAY_INDEX = {"Monday": 0, "Tuesday": 1, "Wednesday": 2, "Thursday": 3,
+                  "Friday": 4, "Saturday": 5, "Sunday": 6}
+
+# Our arrival dates are correct (1 Jul 2015 is a Wednesday). The source data,
+# however, counts the Sunday and Monday nights of the recorded dates as its
+# "weekend nights" (stays_in_weekend_nights). We keep that Sun/Mon rule ONLY for
+# reproducing weekend_share from the dataset; template inputs use the Bangladesh
+# weekend (lite.template_weekend_nights, i.e. Thursday and Friday nights).
+_DATASET_WEEKEND_WEEKDAYS = (6, 0)
 
 
-def _weekend_share_from_dates(arrival: pd.Series, nights: np.ndarray) -> np.ndarray:
-    """Return weekend-night share per stay from arrival dates and night counts (vectorised)."""
+def _weekend_share_from_dates(arrival, nights: np.ndarray, weekdays) -> np.ndarray:
+    """Return weekend-night share per stay from arrival dates, night counts and weekend weekdays."""
     w0 = pd.DatetimeIndex(arrival).day_of_week.to_numpy()
     nights = nights.astype(int)
     safe = np.where(nights > 0, nights, 1)
     days = np.arange(7)
     weekday = (w0[:, None] + days[None, :]) % 7
-    in_weekend = np.isin(weekday, _WEEKEND_WEEKDAYS)
+    n_weekend = len(weekdays)
+    in_weekend = np.isin(weekday, tuple(weekdays))
     within = days[None, :] < (safe % 7)[:, None]
     remainder = (in_weekend & within).sum(axis=1)
-    count = 2 * (safe // 7) + remainder
+    count = n_weekend * (safe // 7) + remainder
     return np.where(nights > 0, count / safe, 0.0)
+
+
+def _template_weekend_weekdays() -> tuple:
+    """Return the weekend weekday indices for template inputs from lite.template_weekend_nights."""
+    names = load_config()["lite"].get("template_weekend_nights", ["Thursday", "Friday"])
+    return tuple(_WEEKDAY_INDEX[n] for n in names)
 
 
 def lite_frame(df: pd.DataFrame, from_template: bool = False) -> pd.DataFrame:
@@ -116,7 +127,8 @@ def lite_frame(df: pd.DataFrame, from_template: bool = False) -> pd.DataFrame:
         nights = df["nights"].to_numpy()
         out["lead_time"] = (arrival - booking).dt.days.to_numpy()
         out["nights"] = nights
-        out["weekend_share"] = _weekend_share_from_dates(arrival, nights)
+        out["weekend_share"] = _weekend_share_from_dates(
+            arrival, nights, _template_weekend_weekdays())
         out["adults"] = df["adults"].to_numpy()
         out["children"] = df["children"].to_numpy()
         out["room_rate"] = df["room_rate"].to_numpy()

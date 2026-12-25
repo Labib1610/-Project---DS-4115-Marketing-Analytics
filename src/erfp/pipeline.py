@@ -1258,7 +1258,9 @@ def _build_model_summary(
                  f"logreg {lite_row['auc_logreg']:.4f}, chosen {lite_row['auc_chosen']:.4f}.")
     lines.append(f"- With advance_paid (artifact, not used): {lite_row['auc_with_advance_paid']:.4f}.")
     lines.append(f"- Value kept vs the full model: {lite_row['value_kept_vs_full']:.1%}.")
-    lines.append(f"- Template: `outputs/templates/booking_log_template.csv`.")
+    lines.append(f"- Template: `outputs/templates/booking_log_template.csv`. "
+                 f"`room_rate` is in the hotel's own currency; weekend nights follow the "
+                 f"Bangladesh weekend (Thursday and Friday nights, `lite.template_weekend_nights`).")
     lines.append("")
 
     lines.append("### 12. Nightly Check")
