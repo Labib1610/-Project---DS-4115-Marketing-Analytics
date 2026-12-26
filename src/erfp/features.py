@@ -149,6 +149,11 @@ def lite_frame(df: pd.DataFrame, from_template: bool = False) -> pd.DataFrame:
         # Typical rate = train-period median ADR of the same hotel (no leakage: train only).
         sp = cfg["splits"]
         train = df["arrival_date"] <= pd.Timestamp(sp["train_end"])
+        if not train.any():
+            raise ValueError(
+                "lite_frame: no train-period rows (arrival_date <= splits.train_end) to compute "
+                "the typical rate from; cannot build rate_index from the dataset."
+            )
         hotel_str = df["hotel"].astype(str)
         med = df.loc[train].groupby(hotel_str[train])["adr"].median()
         typical = hotel_str.map(med).to_numpy(dtype=float)

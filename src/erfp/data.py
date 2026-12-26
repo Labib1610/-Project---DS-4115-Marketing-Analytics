@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import json
 import shutil
 import subprocess
 import tempfile
@@ -124,7 +125,21 @@ def download_raw(force: bool = False) -> Path:
 
 
 def _write_manifest(dest: Path, actual_sha: str, expected_sha: str) -> None:
+    """Write the manifest only when it is missing or the SHA-256 changed.
+
+    Normal reruns (same file, same SHA) leave the existing MANIFEST.json untouched,
+    so they do not churn the tracked file with a new timestamp.
+    """
     cfg = load_config()
+    manifest_path = resolve(cfg["data"]["manifest"])
+    if manifest_path.exists():
+        try:
+            existing = json.loads(manifest_path.read_text())
+            if existing.get("sha256") == actual_sha:
+                return
+        except (ValueError, OSError):
+            pass  # unreadable manifest -> rewrite it
+
     df = pd.read_csv(dest, nrows=0)  # just get columns
     n_rows = sum(1 for _ in open(dest)) - 1  # fast line count
     manifest = {
@@ -136,7 +151,7 @@ def _write_manifest(dest: Path, actual_sha: str, expected_sha: str) -> None:
         "downloaded_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "sha_matches_config": actual_sha == expected_sha,
     }
-    save_json(manifest, resolve(cfg["data"]["manifest"]))
+    save_json(manifest, manifest_path)
 
 
 def load_raw() -> pd.DataFrame:

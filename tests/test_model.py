@@ -249,6 +249,21 @@ def test_lite_rate_index_scale_invariant(cfg):
     assert np.max(np.abs(p1 - p2)) < 1e-9
 
 
+def test_lite_frame_raises_without_train_rows(cfg):
+    """Dataset lite_frame raises if there are no train-period rows for the typical rate."""
+    from erfp.features import lite_frame
+    after = pd.Timestamp(cfg["splits"]["train_end"]) + pd.Timedelta(days=120)
+    tiny = pd.DataFrame({
+        "arrival_date": [after, after], "hotel": ["Resort Hotel", "City Hotel"],
+        "lead_time": [10, 20], "total_nights": [2, 3], "weekend_share": [0.5, 0.0],
+        "adults": [2, 1], "children": [0, 0], "babies": [0, 0], "adr": [100.0, 120.0],
+        "month_sin": [0.0, 0.0], "month_cos": [1.0, 1.0],
+        "market_segment": ["Direct", "Online TA"],
+    })
+    with pytest.raises(ValueError):
+        lite_frame(tiny)
+
+
 def test_template_csv(cfg):
     from erfp.config import resolve
     path = resolve("outputs/templates/booking_log_template.csv")
