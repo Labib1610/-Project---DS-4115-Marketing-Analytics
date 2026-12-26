@@ -1316,6 +1316,359 @@ def _build_model_summary(
     return "\n".join(lines)
 
 
+import contextlib
+
+
+@contextlib.contextmanager
+def _step(i: int, n: int, name: str):
+    """Print a Rule-16 step header and closing line; time the step."""
+    import time
+    print(f"[step {i}/{n}] {name} ...", flush=True)
+    t0 = time.perf_counter()
+    yield
+    print(f"[step {i}/{n}] done in {time.perf_counter() - t0:.1f}s", flush=True)
+
+
+@_register("forecast")
+def run_forecast(figures: bool = True, quick: bool = False) -> None:
+    """Run the demand-forecast stage: on-the-books, booking/TS forecasts, cancel-rate forecast,
+    seasonal recalibration, weekly demand and a forward forecast."""
+    import time
+    import numpy as np
+    from tqdm import tqdm
+    from erfp import forecast as F
+    from erfp.occupancy import nightly_occupancy
+    from sklearn.metrics import roc_auc_score, brier_score_loss
+
+    t_stage = time.perf_counter()
+    cfg = load_config()
+    fcfg, crcfg = cfg["forecast"], cfg["cancel_rate"]
+    seed = cfg["project"]["seed"]
+    processed, tables = out_dir("processed"), out_dir("tables")
+
+    leads = [7, 30] if quick else fcfg["leads"]
+    planning_lead = fcfg["planning_lead"]
+    if planning_lead not in leads:
+        leads = sorted(set(leads) | {planning_lead})
+    ts_methods = [m for m in fcfg["ts_methods"] if m != "prophet"] if quick else fcfg["ts_methods"]
+    sarimax_maxiter = 20 if quick else None
+    suffix = "_quick" if quick else ""
+    weights = ([crcfg["recalibration"]["default_weight"]] if quick
+               else crcfg["recalibration"]["weights"])
+    origins = {"start": "2017-04", "end": "2017-08"} if quick else crcfg["origins"]
+    booking_methods = fcfg["booking_methods"]
+    N_STEPS = 10
+
+    def save(df, name):
+        save_csv(df, tables / f"{name}{suffix}.csv")
+
+    # --- 1. Load ---
+    with _step(1, N_STEPS, "load clean bookings, capacity, predictions"):
+        clean_path = processed / "bookings_clean.parquet"
+        pred_path = processed / "predictions.parquet"
+        if not clean_path.exists():
+            raise FileNotFoundError("bookings_clean.parquet missing — run `python -m erfp prepare`.")
+        if not pred_path.exists():
+            raise FileNotFoundError("predictions.parquet missing — run `python -m erfp model`.")
+        df = read_parquet(clean_path)
+        predictions = read_parquet(pred_path)
+        capacity = F.capacity_map()
+        hotels = ["Resort Hotel"] if quick else sorted(df["hotel"].astype(str).unique())
+
+    # --- 2. On the books + booking curves ---
+    with _step(2, N_STEPS, "build on-the-books and booking curves"):
+        otb = F.on_the_books(df, leads)
+        occ = nightly_occupancy(df)[["hotel", "date", "rooms_stayed"]]
+        chk = otb.merge(occ, on=["hotel", "date"], how="left")
+        assert (chk["final"] == chk["rooms_stayed"].fillna(0)).all(), "otb_0 != final"
+        _log.info("otb_0 == final verified for every hotel-night")
+        if quick:
+            otb = otb[otb["hotel"].isin(hotels)].copy()
+        else:
+            save_parquet(otb, processed / "otb.parquet")
+        curve = F.booking_curve(otb, leads, ["hotel", "season"])
+        save(curve, "fc_booking_curve")
+
+    # --- 3. Booking-method forecasts (valid selects, test reports) ---
+    with _step(3, N_STEPS, "booking-method forecasts (valid + test)"):
+        vw, tw = fcfg["windows"]["valid"], fcfg["windows"]["test"]
+        valid_rows, test_rows, coef_rows = [], [], []
+
+        def _score_bf(bf, lead, window):
+            out = []
+            for hotel, d in bf.groupby("hotel", observed=True):
+                for m in booking_methods:
+                    s = F.score(d["actual"], d[m])
+                    out.append({"hotel": hotel, "lead": lead, "method": m, "window": window, **s})
+            return out
+
+        for lead in leads:
+            bf_v = F.booking_forecasts(otb, lead, vw["fit_end"], vw["start"], vw["end"], capacity)
+            bf_t = F.booking_forecasts(otb, lead, tw["fit_end"], tw["start"], tw["end"], capacity)
+            valid_rows += _score_bf(bf_v, lead, "valid")
+            test_rows += _score_bf(bf_t, lead, "test")
+            coef_rows += bf_t.attrs.get("coefficients", [])
+        valid_scores = pd.DataFrame(valid_rows)
+        test_scores = pd.DataFrame(test_rows)
+        save(valid_scores, "fc_valid_scores")
+        save(test_scores[["hotel", "lead", "method", "mae", "rmse", "wape", "bias", "n"]],
+             "fc_test_scores")
+        selected = (valid_scores.sort_values("mae")
+                    .groupby(["hotel", "lead"], observed=True).first()
+                    .reset_index()[["hotel", "lead", "method", "mae"]]
+                    .rename(columns={"mae": "valid_mae"}))
+        save(selected, "fc_selected_methods")
+        if coef_rows:
+            save(pd.DataFrame(coef_rows), "fc_regression_coefficients")
+
+    # --- 4. Time-series forecasts (fixed origin, valid + test) ---
+    with _step(4, N_STEPS, "time-series forecasts"):
+        ts_rows = []
+        combos = [(h, w) for h in hotels for w in ("valid", "test")]
+        for hotel, wname in tqdm(combos, desc="ts models", unit="combo"):
+            w = fcfg["windows"][wname]
+            s = otb[otb["hotel"] == hotel].set_index("date")["final"]
+            tsf = F.ts_forecasts(s, w["fit_end"], w["start"], w["end"], ts_methods,
+                                 sarimax_maxiter=sarimax_maxiter)
+            actual = s.reindex(pd.date_range(w["start"], w["end"], freq="D"))
+            for m, dm in tsf.groupby("method"):
+                sc = F.score(actual.reindex(dm["date"]).to_numpy(), dm["forecast"].to_numpy())
+                ts_rows.append({"hotel": hotel, "window": wname, "method": m,
+                                "fit_seconds": float(dm["fit_seconds"].iloc[0]), **sc})
+        ts_scores = pd.DataFrame(ts_rows)
+        save(ts_scores, "fc_ts_scores")
+
+    # --- 5. Monthly cancellation-rate forecasts ---
+    with _step(5, N_STEPS, "monthly cancel-rate forecasts"):
+        monthly = F.monthly_cancel_rates(df, predictions)
+        crf = F.cancel_rate_forecasts(monthly, crcfg["horizons"], origins,
+                                      crcfg["methods"], crcfg["trend_window_months"])
+        save(crf, "fc_cancel_rate_forecasts")
+        test_months = [f"2017-{m:02d}" for m in range(4, 9)]
+        cr_rows = []
+        for method in crcfg["methods"]:
+            for horizon in crcfg["horizons"]:
+                d = crf[(crf["method"] == method) & (crf["horizon"] == horizon)]
+                all_s = F.score(d["actual"], d["forecast"])
+                dt = d[d["target_month"].isin(test_months)]
+                test_s = F.score(dt["actual"], dt["forecast"])
+                cr_rows.append({"method": method, "horizon": horizon,
+                                "mae_all": all_s["mae"], "n_all": all_s["n"],
+                                "mae_test": test_s["mae"], "n_test": test_s["n"]})
+        cr_scores = pd.DataFrame(cr_rows)
+        save(cr_scores, "fc_cancel_rate_scores")
+
+    # --- 6. Seasonal recalibration (test bookings) ---
+    with _step(6, N_STEPS, "seasonal recalibration"):
+        sp = cfg["splits"]
+        test_mask = ((df["arrival_date"] > pd.Timestamp(sp["valid_end"]))
+                     & (df["arrival_date"] <= pd.Timestamp(sp["test_end"])))
+        sub = df[test_mask].copy()
+        if quick:
+            sub = sub[sub["hotel"].isin(hotels)]
+        pmap = predictions.set_index("booking_id")["p_cal"]
+        p_cal = pmap.reindex(sub["booking_id"]).to_numpy()
+        sub["month"] = sub["arrival_date"].dt.to_period("M").astype(str)
+        groups = sub["hotel"].astype(str) + "|" + sub["month"]
+        rh = crcfg["recalibration"]["horizon"]
+        rmethod = crcfg["recalibration"]["method"]
+        tgt = crf[(crf["horizon"] == rh) & (crf["method"] == rmethod)].copy()
+        tgt["grp"] = tgt["hotel"].astype(str) + "|" + tgt["target_month"]
+        target = tgt.set_index("grp")["forecast"]
+        y = sub[cfg["columns"]["target"]].to_numpy()
+        wcol = {0.0: "p_seasonal_w0", 0.5: "p_seasonal_w05", 1.0: "p_seasonal_w1"}
+        recal_rows, pcols = [], {}
+        for w in weights:
+            pw = F.recalibrate(p_cal, groups, target, w)
+            pcols[w] = pw
+            chk = F.nightly_cancel_check(sub.assign(_p=pw), pw, np.ones(len(sub), bool))
+            for hotel, d in chk.groupby("hotel", observed=True):
+                e = d["expected"] - d["actual"]
+                recal_rows.append({
+                    "weight": w, "hotel": hotel,
+                    "nightly_mae": float(e.abs().mean()), "nightly_bias": float(e.mean()),
+                    "brier": float(brier_score_loss(y[(sub["hotel"].astype(str) == hotel).to_numpy()],
+                                                    pw[(sub["hotel"].astype(str) == hotel).to_numpy()])),
+                    "auc": float(roc_auc_score(y[(sub["hotel"].astype(str) == hotel).to_numpy()],
+                                               pw[(sub["hotel"].astype(str) == hotel).to_numpy()]))
+                    if sub[sub["hotel"].astype(str) == hotel][cfg["columns"]["target"]].nunique() > 1
+                    else np.nan,
+                })
+        recal = pd.DataFrame(recal_rows)
+        save(recal, "fc_recalibration")
+        if not quick:
+            default_w = crcfg["recalibration"]["default_weight"]
+            seasonal = pd.DataFrame({"booking_id": sub["booking_id"].to_numpy(), "p_cal": p_cal})
+            for w, col in wcol.items():
+                seasonal[col] = pcols[w] if w in pcols else np.nan
+            seasonal["p_seasonal"] = pcols[default_w]
+            save_parquet(seasonal, processed / "predictions_seasonal.parquet")
+
+    # --- 7. Weekly demand (test, planning_lead, selected method) ---
+    with _step(7, N_STEPS, "weekly demand table"):
+        sel_at_plan = selected[selected["lead"] == planning_lead].set_index("hotel")["method"]
+        fc_nights = []
+        bf_plan = F.booking_forecasts(otb, planning_lead, tw["fit_end"], tw["start"], tw["end"], capacity)
+        for hotel, d in bf_plan.groupby("hotel", observed=True):
+            method = sel_at_plan.get(hotel, "otb_only")
+            fc_nights.append(pd.DataFrame({"hotel": hotel, "date": d["date"],
+                                           "forecast": d[method].to_numpy()}))
+        fc_nights = pd.concat(fc_nights, ignore_index=True)
+        actual_nights = otb[["hotel", "date", "final"]].rename(columns={"final": "actual"})
+        actual_nights = actual_nights[(actual_nights["date"] >= pd.Timestamp(tw["start"]))
+                                      & (actual_nights["date"] <= pd.Timestamp(tw["end"]))]
+        weekly = F.weekly_demand(fc_nights, actual_nights, capacity)
+        save(weekly, "fc_weekly_demand")
+
+    # --- 8. Forward forecast (13 weeks, best interval TS method) ---
+    with _step(8, N_STEPS, "forward forecast"):
+        interval_methods = [m for m in ("sarimax_fourier", "prophet") if m in ts_methods]
+        test_ts = ts_scores[(ts_scores["window"] == "test")
+                            & (ts_scores["method"].isin(interval_methods))]
+        fwd_method = (test_ts.groupby("method")["mae"].mean().idxmin()
+                      if len(test_ts) else "seasonal_naive")
+        fwd_cfg = fcfg["forward"]
+        fwd_rows = []
+        for hotel in hotels:
+            s = otb[otb["hotel"] == hotel].set_index("date")["final"]
+            fwd = F.forward_forecast(s, fwd_cfg["start"], fwd_cfg["weeks"], fwd_method)
+            fwd["hotel"] = hotel
+            fwd_rows.append(fwd)
+        forward = pd.concat(fwd_rows, ignore_index=True)
+        forward.attrs["method"] = fwd_method
+        save(forward, "fc_forward_forecast")
+
+    # --- 9. Figures, tables, summary ---
+    fig_paths = []
+    with _step(9, N_STEPS, "figures and summary"):
+        if figures and not quick:
+            from erfp.viz import make_forecast_figures
+            fig_paths = make_forecast_figures(
+                curve=curve, test_scores=test_scores, selected=selected, otb=otb,
+                booking_test={planning_lead: bf_plan}, ts_scores=ts_scores,
+                ts_example=_ts_example(F, otb, hotels, fcfg, ts_methods, sarimax_maxiter),
+                crf=crf, recal_nightly=_recal_nightly(F, sub, pcols, weights, crcfg),
+                weekly=weekly, forward=forward, capacity=capacity, planning_lead=planning_lead,
+            )
+        if not quick:
+            md = _build_forecast_summary(
+                otb, curve, selected, test_scores, ts_scores, cr_scores, recal,
+                weekly, forward, fwd_method, fig_paths,
+            )
+            write_summary_section("forecast", md)
+
+    # --- 10. Done ---
+    total = time.perf_counter() - t_stage
+    print(f"STAGE forecast COMPLETE in {total:.1f}s — summary written to outputs/summary.md",
+          flush=True)
+    _log.info("forecast stage complete — total %.1fs (quick=%s)", total, quick)
+
+
+def _ts_example(F, otb, hotels, fcfg, ts_methods, sarimax_maxiter):
+    """Recompute test-window TS forecasts (for the fc_04 figure) per hotel."""
+    tw = fcfg["windows"]["test"]
+    out = {}
+    for hotel in hotels:
+        s = otb[otb["hotel"] == hotel].set_index("date")["final"]
+        out[hotel] = F.ts_forecasts(s, tw["fit_end"], tw["start"], tw["end"], ts_methods,
+                                    sarimax_maxiter=sarimax_maxiter)
+    return out
+
+
+def _recal_nightly(F, sub, pcols, weights, crcfg):
+    """Resort nightly expected-vs-actual cancelled rooms, before and after recalibration (default weight)."""
+    import numpy as np
+    default_w = crcfg["recalibration"]["default_weight"]
+    before = F.nightly_cancel_check(sub.assign(_p=pcols[weights[0]]),
+                                    pcols[0.0] if 0.0 in pcols else pcols[weights[0]],
+                                    np.ones(len(sub), bool)) if 0.0 in pcols else None
+    after = F.nightly_cancel_check(sub, pcols[default_w], np.ones(len(sub), bool))
+    return {"before": before, "after": after}
+
+
+def _build_forecast_summary(otb, curve, selected, test_scores, ts_scores, cr_scores,
+                            recal, weekly, forward, fwd_method, fig_paths) -> str:
+    import platform
+    import statsmodels
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    L = []
+    L.append(f"## Forecast Stage — {now}  git {_git_hash()}")
+    L.append("")
+    L.append("### 1. Run info")
+    L.append(f"- UTC: {now} · git {_git_hash()} · Python {platform.python_version()} "
+             f"· statsmodels {statsmodels.__version__}")
+    L.append(f"- Timing per step: see the terminal `[step i/N]` lines (tee'd to outputs/logs/).")
+    L.append("")
+    L.append("### 2. On the books")
+    L.append("Rooms *on the books* at lead L for a night n = bookings covering n made by n−L and "
+             "not cancelled by n−L. `reservation_status_date` is banned as a model feature but is "
+             "used correctly here to reconstruct what the hotel knew on each past day. "
+             "`otb_0 == final` (stayed rooms) is asserted for every hotel-night.")
+    mob = []
+    for hotel, d in otb.groupby("hotel", observed=True):
+        row = {"hotel": hotel, "mean_final": round(d["final"].mean(), 1)}
+        for c in [c for c in d.columns if c.startswith("otb_")]:
+            row[c] = round(d[c].mean(), 1)
+        mob.append(row)
+    L.append(pd.DataFrame(mob).to_markdown(index=False))
+    L.append("")
+    L.append("### 3. Booking curves")
+    L.append("Share of final rooms already on the books rises as the night approaches; the resort "
+             "fills earlier (longer lead times) than the city. See `fc_booking_curve.csv` and "
+             "`fc_01_booking_curves.png`.")
+    L.append("")
+    L.append("### 4. Booking-method results (selected on valid, scored on test)")
+    L.append("**Selected method per hotel × lead (lowest valid MAE):**")
+    L.append(selected.round(2).to_markdown(index=False))
+    L.append("\n**Test MAE per method (rooms/night):**")
+    piv = (test_scores.pivot_table(index=["hotel", "lead"], columns="method",
+                                   values="mae").round(1).reset_index())
+    L.append(piv.to_markdown(index=False))
+    L.append("\n*Trust `pickup_regression` at every lead; `seasonal_naive` is a lead-independent "
+             "reference; `additive`/`multiplicative_pickup` are good only at short leads.*")
+    L.append("")
+    L.append("### 5. Time-series results")
+    L.append(ts_scores[ts_scores["window"] == "test"][
+        ["hotel", "method", "mae", "rmse", "bias", "fit_seconds"]].round(2).to_markdown(index=False))
+    L.append("\n*Holt-Winters is the steadiest; SARIMAX and Prophet are unstable with under two "
+             "years of history (short-history caveat).*")
+    L.append("")
+    L.append("### 6. Monthly cancellation-rate forecast")
+    L.append(cr_scores.round(4).to_markdown(index=False))
+    L.append("")
+    L.append("### 7. Recalibration")
+    L.append(recal.round(2).to_markdown(index=False))
+    L.append("\n*Shifting each month's probabilities to the forecast rate helps where the seasonal "
+             "swing is large (the resort: nightly MAE and bias drop sharply) and can add noise "
+             "where the model was already calibrated (the city). The default weight is "
+             f"{load_config()['cancel_rate']['recalibration']['default_weight']}; the channel plan "
+             "decides per hotel later.*")
+    L.append("")
+    L.append("### 8. Weekly demand and forward forecast")
+    L.append(f"- `fc_weekly_demand.csv`: {len(weekly)} hotel-weeks of forecast vs actual room-nights "
+             "at the planning lead (the channel plan's input).")
+    L.append(f"- Forward 13-week forecast uses **{fwd_method}** (best test MAE among interval "
+             "methods); on-the-books methods cannot be used beyond the data end.")
+    L.append("")
+    L.append("### 9. Hand-off")
+    L.append("- `fc_weekly_demand.csv` and `fc_forward_forecast.csv` → channel plan and app.")
+    L.append("- `predictions_seasonal.parquet` → overbooking.")
+    L.append("- `fc_cancel_rate_forecasts.csv` → the app's 'next months' view.")
+    L.append("")
+    L.append("### 10. Figures")
+    for p in fig_paths:
+        L.append(f"- `{Path(p).relative_to(ROOT)}`")
+    L.append("")
+    L.append("### 11. Deviations and notes")
+    L.append("- `pickup_regression` stays accurate at long leads (it leans on last-year final), so "
+             "City lead-90 MAE is far below the prototype's 23; `multiplicative_pickup` is kept "
+             "bounded by the capacity clip rather than exploding.")
+    L.append("- SARIMAX/Prophet are under-identified with <2 years of daily history; Prophet warns "
+             "its yearly seasonality is weakly identified.")
+    L.append("")
+    return "\n".join(L)
+
+
 def main(argv=None) -> None:
     """Entry point: parse subcommand and dispatch."""
     parser = argparse.ArgumentParser(prog="erfp", description="Empty Rooms, Full Plan pipeline")
@@ -1335,6 +1688,10 @@ def main(argv=None) -> None:
     mdl.add_argument("--no-figures", action="store_true", help="Skip figure generation")
     mdl.add_argument("--quick", action="store_true", help="Small grids and subsampled training")
 
+    fc = subparsers.add_parser("forecast", help="Demand forecast, cancel-rate forecast, recalibration")
+    fc.add_argument("--no-figures", action="store_true", help="Skip figure generation")
+    fc.add_argument("--quick", action="store_true", help="Resort-only pilot on reduced data")
+
     args = parser.parse_args(argv)
 
     if args.stage == "prepare":
@@ -1346,6 +1703,11 @@ def main(argv=None) -> None:
         run_segment(figures=not getattr(args, "no_figures", False))
     elif args.stage == "model":
         run_model(
+            figures=not getattr(args, "no_figures", False),
+            quick=getattr(args, "quick", False),
+        )
+    elif args.stage == "forecast":
+        run_forecast(
             figures=not getattr(args, "no_figures", False),
             quick=getattr(args, "quick", False),
         )
