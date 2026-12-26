@@ -1461,6 +1461,21 @@ def run_forecast(figures: bool = True, quick: bool = False) -> None:
     # --- 6. Seasonal recalibration (test bookings) ---
     with _step(6, N_STEPS, "seasonal recalibration"):
         sp = cfg["splits"]
+        rh = crcfg["recalibration"]["horizon"]
+        # Choose the target method on NON-TEST origins only (no test leakage); model_mean is
+        # in-sample before the test window, so it is excluded from the choice.
+        test_start = pd.Period(fcfg["windows"]["test"]["start"], "M")
+        nontest_origins = {"start": crcfg["origins"]["start"], "end": str(test_start - 1)}
+        cand_methods = [m for m in crcfg["methods"] if m != "model_mean"]
+        sel_crf = F.cancel_rate_forecasts(monthly, [rh], nontest_origins, cand_methods,
+                                          crcfg["trend_window_months"])
+        sel_mae = {m: F.score(d["actual"], d["forecast"])["mae"]
+                   for m, d in sel_crf.groupby("method")}
+        configured = crcfg["recalibration"]["method"]
+        chosen_method = (min(sel_mae, key=sel_mae.get) if configured == "auto" else configured)
+        _log.info("recalibration target method = %s (non-test-origin MAE: %s)",
+                  chosen_method, {k: round(v, 4) for k, v in sel_mae.items()})
+
         test_mask = ((df["arrival_date"] > pd.Timestamp(sp["valid_end"]))
                      & (df["arrival_date"] <= pd.Timestamp(sp["test_end"])))
         sub = df[test_mask].copy()
@@ -1470,38 +1485,46 @@ def run_forecast(figures: bool = True, quick: bool = False) -> None:
         p_cal = pmap.reindex(sub["booking_id"]).to_numpy()
         sub["month"] = sub["arrival_date"].dt.to_period("M").astype(str)
         groups = sub["hotel"].astype(str) + "|" + sub["month"]
-        rh = crcfg["recalibration"]["horizon"]
-        rmethod = crcfg["recalibration"]["method"]
-        tgt = crf[(crf["horizon"] == rh) & (crf["method"] == rmethod)].copy()
-        tgt["grp"] = tgt["hotel"].astype(str) + "|" + tgt["target_month"]
-        target = tgt.set_index("grp")["forecast"]
         y = sub[cfg["columns"]["target"]].to_numpy()
-        wcol = {0.0: "p_seasonal_w0", 0.5: "p_seasonal_w05", 1.0: "p_seasonal_w1"}
-        recal_rows, pcols = [], {}
-        for w in weights:
-            pw = F.recalibrate(p_cal, groups, target, w)
-            pcols[w] = pw
-            chk = F.nightly_cancel_check(sub.assign(_p=pw), pw, np.ones(len(sub), bool))
-            for hotel, d in chk.groupby("hotel", observed=True):
-                e = d["expected"] - d["actual"]
-                recal_rows.append({
-                    "weight": w, "hotel": hotel,
-                    "nightly_mae": float(e.abs().mean()), "nightly_bias": float(e.mean()),
-                    "brier": float(brier_score_loss(y[(sub["hotel"].astype(str) == hotel).to_numpy()],
-                                                    pw[(sub["hotel"].astype(str) == hotel).to_numpy()])),
-                    "auc": float(roc_auc_score(y[(sub["hotel"].astype(str) == hotel).to_numpy()],
-                                               pw[(sub["hotel"].astype(str) == hotel).to_numpy()]))
-                    if sub[sub["hotel"].astype(str) == hotel][cfg["columns"]["target"]].nunique() > 1
-                    else np.nan,
-                })
+        hotel_str = sub["hotel"].astype(str).to_numpy()
+
+        def _recal_for(method_name):
+            tg = crf[(crf["horizon"] == rh) & (crf["method"] == method_name)].copy()
+            tg["grp"] = tg["hotel"].astype(str) + "|" + tg["target_month"]
+            target = tg.set_index("grp")["forecast"]
+            rows, pdict = [], {}
+            for w in weights:
+                pw = F.recalibrate(p_cal, groups, target, w)
+                pdict[w] = pw
+                chk = F.nightly_cancel_check(sub.assign(_p=pw), pw, np.ones(len(sub), bool))
+                for hotel, d in chk.groupby("hotel", observed=True):
+                    e = d["expected"] - d["actual"]
+                    hm = hotel_str == hotel
+                    rows.append({
+                        "target_method": method_name, "weight": w, "hotel": hotel,
+                        "nightly_mae": float(e.abs().mean()), "nightly_bias": float(e.mean()),
+                        "brier": float(brier_score_loss(y[hm], pw[hm])),
+                        "auc": float(roc_auc_score(y[hm], pw[hm]))
+                        if pd.Series(y[hm]).nunique() > 1 else np.nan,
+                    })
+            return rows, pdict
+
+        recal_rows, pcols = _recal_for(chosen_method)
+        # Keep seasonal_trend as a reported sensitivity row (the earlier, test-informed choice).
+        if "seasonal_trend" != chosen_method:
+            st_rows, _ = _recal_for("seasonal_trend")
+            recal_rows += st_rows
         recal = pd.DataFrame(recal_rows)
+        recal.attrs["chosen_method"] = chosen_method
         save(recal, "fc_recalibration")
+
         if not quick:
             default_w = crcfg["recalibration"]["default_weight"]
+            wcol = {0.0: "p_seasonal_w0", 0.5: "p_seasonal_w05", 1.0: "p_seasonal_w1"}
             seasonal = pd.DataFrame({"booking_id": sub["booking_id"].to_numpy(), "p_cal": p_cal})
             for w, col in wcol.items():
                 seasonal[col] = pcols[w] if w in pcols else np.nan
-            seasonal["p_seasonal"] = pcols[default_w]
+            seasonal["p_seasonal"] = pcols[default_w]       # uses the honestly chosen method
             save_parquet(seasonal, processed / "predictions_seasonal.parquet")
 
     # --- 7. Weekly demand (test, planning_lead, selected method) ---
@@ -1637,10 +1660,19 @@ def _build_forecast_summary(otb, curve, selected, test_scores, ts_scores, cr_sco
     L.append(cr_scores.round(4).to_markdown(index=False))
     L.append("")
     L.append("### 7. Recalibration")
+    chosen = recal.attrs.get("chosen_method", "last_month")
+    L.append(f"**Target method chosen honestly on non-test origins only: `{chosen}`.** The earlier "
+             "`seasonal_trend` choice was informed by the test months (it was scored there), so it "
+             "was test-leaking; on the pre-test origins it is in fact the worst of the three "
+             "candidates. `seasonal_trend` is kept below only as a reported sensitivity row "
+             "(`target_method` column); `model_mean` is excluded from the choice because its "
+             "train/valid months are in-sample.")
+    L.append("")
     L.append(recal.round(2).to_markdown(index=False))
-    L.append("\n*Shifting each month's probabilities to the forecast rate helps where the seasonal "
-             "swing is large (the resort: nightly MAE and bias drop sharply) and can add noise "
-             "where the model was already calibrated (the city). The default weight is "
+    L.append(f"\n*With the honestly chosen method (`{chosen}`) the conclusion still holds: shifting "
+             "each month's probabilities to the forecast rate helps where the seasonal swing is "
+             "large (the resort: nightly MAE and bias drop) and adds noise where the model was "
+             "already calibrated (the city, which gets worse). The default weight is "
              f"{load_config()['cancel_rate']['recalibration']['default_weight']}; the channel plan "
              "decides per hotel later.*")
     L.append("")
