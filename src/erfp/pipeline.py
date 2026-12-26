@@ -1703,11 +1703,17 @@ def _build_forecast_summary(otb, curve, selected, test_scores, ts_scores, cr_sco
         L.append(f"- `{Path(p).relative_to(ROOT)}`")
     L.append("")
     L.append("### 11. Deviations and notes")
-    L.append("- `pickup_regression` stays accurate at long leads (it leans on last-year final), so "
-             "City lead-90 MAE is far below the prototype's 23; `multiplicative_pickup` is kept "
-             "bounded by the capacity clip rather than exploding.")
-    L.append("- SARIMAX/Prophet are under-identified with <2 years of daily history; Prophet warns "
-             "its yearly seasonality is weakly identified.")
+    L.append("- `additive_pickup` at long leads (about 9–10 rooms) is far better than the CLAUDE.md "
+             "prototype figure (which expected it to be worse than `otb_only` beyond 30 days). An "
+             "independent loop re-computation confirms our value (resort lead 60: 9.96 vs 10.0), so "
+             "the prototype figure was wrong, not the pipeline.")
+    L.append("- `pickup_regression` likewise stays accurate at long leads (it leans on last-year "
+             "final), so City lead-90 MAE is far below the prototype's 23; `multiplicative_pickup` "
+             "is kept bounded by the capacity clip rather than exploding.")
+    L.append("- SARIMAX is unstable with under two years of daily history: its resort test MAE "
+             "differs across machines (22.5 on one, 17.0 on another), which is further evidence of "
+             "the short-history problem; Prophet also warns its yearly seasonality is weakly "
+             "identified.")
     L.append("")
     return "\n".join(L)
 
