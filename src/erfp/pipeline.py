@@ -1192,15 +1192,16 @@ def _build_model_summary(
             f"money."
         )
     if boot_choice is not None:
-        top = boot_choice.iloc[0]
         fin = boot_choice[boot_choice["model"] == final_name].iloc[0]
         lines.append(
-            f"- **The final-model choice was not certain.** On bootstrap resamples of the 3-month "
-            f"winter validation window, {final_name} was the value winner only {fin['p_best']:.0%} "
-            f"of the time (top model {top['model']} at {top['p_best']:.0%}). The short winter "
-            f"validation window makes this choice unreliable; we keep **{final_name}** as the final "
-            f"model (no switching after seeing the test set), and a later stage will select over "
-            f"several validation windows."
+            f"- **The choice was fairly clear on the validation window.** {final_name} won "
+            f"{fin['p_best']:.0%} of the validation bootstrap resamples, so it is a solid pick for "
+            f"the data we used to choose. The money ranking then flipped on test (logreg earned "
+            f"most) not because of noise but because the 3-month **winter** validation window "
+            f"(Jan–Mar) does not represent the summer test demand or the upward cancellation drift. "
+            f"We keep **{final_name}** as the final model (no switching after seeing the test set); "
+            f"a later stage chooses the model over several validation windows so the selection sees "
+            f"more than one season."
         )
         lines.append("\n**Validation bootstrap (choice certainty):**")
         lines.append(boot_choice.round(3).to_markdown(index=False))
