@@ -217,7 +217,7 @@ def booking_forecasts(otb: pd.DataFrame, lead: int, fit_end, start, end,
 
 def _fourier_terms(dates: pd.DatetimeIndex, k: int, period: float = 365.25) -> np.ndarray:
     """Return annual Fourier sin/cos features for the given dates."""
-    t = dates.dayofyear.to_numpy(dtype=float)
+    t = dates.day_of_year.to_numpy(dtype=float)
     cols = []
     for i in range(1, k + 1):
         cols.append(np.sin(2 * np.pi * i * t / period))
