@@ -446,13 +446,21 @@ def weekly_demand(forecast_nights: pd.DataFrame, actual: pd.DataFrame,
     return out.sort_values(["hotel", "week_start"]).reset_index(drop=True)
 
 
-def forward_forecast(series: pd.Series, start, weeks: int, method: str) -> pd.DataFrame:
-    """Return daily and weekly forecasts with 80% intervals beyond the data end (no OTB there)."""
+def forward_forecast(series: pd.Series, start, weeks: int, method: str,
+                     capacity: float | None = None) -> pd.DataFrame:
+    """Return daily and weekly forecasts with 80% intervals beyond the data end (no OTB there).
+
+    When forecast.clip_to_capacity is true and a capacity is given, the point forecast and both
+    interval bounds are clipped to [0, capacity] per night (the weekly rows sum the clipped nights).
+    """
     start = pd.Timestamp(start)
     end = start + pd.Timedelta(days=weeks * 7 - 1)
     fit_end = series.index.max()
     daily = ts_forecasts(series, fit_end, start, end, [method])
     daily = daily[["date", "forecast", "lower", "upper"]].copy()
+    if load_config()["forecast"]["clip_to_capacity"] and capacity is not None:
+        for c in ["forecast", "lower", "upper"]:
+            daily[c] = daily[c].clip(lower=0, upper=capacity)
     daily["freq"] = "daily"
 
     d = daily.copy()

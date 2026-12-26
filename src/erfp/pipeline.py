@@ -1564,7 +1564,8 @@ def run_forecast(figures: bool = True, quick: bool = False) -> None:
         fwd_rows = []
         for hotel in hotels:
             s = otb[otb["hotel"] == hotel].set_index("date")["final"]
-            fwd = F.forward_forecast(s, fwd_cfg["start"], fwd_cfg["weeks"], fwd_method)
+            fwd = F.forward_forecast(s, fwd_cfg["start"], fwd_cfg["weeks"], fwd_method,
+                                     capacity=capacity.get(hotel))
             fwd["hotel"] = hotel
             fwd_rows.append(fwd)
         forward = pd.concat(fwd_rows, ignore_index=True)

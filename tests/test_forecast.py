@@ -241,6 +241,22 @@ def test_weekly_demand_sums():
 
 
 # ---------------------------------------------------------------------------
+# 11b. Forward forecast clipped to [0, capacity]
+# ---------------------------------------------------------------------------
+
+def test_forward_forecast_clipped():
+    from erfp.forecast import forward_forecast
+    idx = pd.date_range("2016-01-01", "2017-08-31", freq="D")
+    series = pd.Series(np.linspace(50, 400, len(idx)), index=idx)   # trend that would overshoot
+    cap = 184
+    fwd = forward_forecast(series, "2017-09-01", 13, "holt_winters", capacity=cap)
+    daily = fwd[fwd["freq"] == "daily"]
+    for c in ["forecast", "lower", "upper"]:
+        vals = daily[c].dropna()
+        assert (vals >= 0).all() and (vals <= cap).all()
+
+
+# ---------------------------------------------------------------------------
 # 12. The --quick pilot writes only _quick files and leaves full-run outputs untouched
 # ---------------------------------------------------------------------------
 
