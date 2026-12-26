@@ -962,21 +962,45 @@ def fig_model_calibration(y, raw_test: dict, pred_test: dict, final_name: str, b
     return fig
 
 
-def fig_model_auc_vs_value(comparison: "pd.DataFrame", refs: dict) -> plt.Figure:
-    """model_04 (headline): test AUC vs test policy value, one point per model."""
+def fig_model_auc_vs_value(comparison: "pd.DataFrame", refs: dict, boot=None) -> plt.Figure:
+    """model_04 (headline): test AUC vs test policy value, with a zoomed CI panel on the models."""
     set_style()
-    fig, ax = plt.subplots(figsize=(9, 6.5))
+    eur = mticker.FuncFormatter(lambda v, _: f"€{v/1e6:.2f}M")
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 6.5))
+
+    # Left: all models + baselines, with non-overlapping labels
+    label_off = {"rate_table": (8, -4), "logreg": (8, 8),
+                 "random_forest": (8, -14), "lightgbm": (8, 8)}
     for _, r in comparison.iterrows():
         c = _MODEL_COLORS.get(r["model"], "#333")
-        ax.scatter(r["roc_auc"], r["test_value"], s=90, color=c, zorder=3)
-        ax.annotate(r["model"], (r["roc_auc"], r["test_value"]),
-                    xytext=(6, 4), textcoords="offset points", fontsize=9)
-    ax.axhline(refs["act_on_everyone"], ls="--", color="#8d99ae", label="act on everyone")
-    ax.axhline(refs["perfect_foresight"], ls=":", color="#111", label="perfect foresight")
-    ax.set_xlabel("Test ROC AUC"); ax.set_ylabel("Test policy value (EUR)")
-    ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _: f"€{v/1e6:.2f}M"))
-    ax.set_title("Accuracy is not profitability: AUC vs money value (test)")
-    ax.legend(fontsize=8)
+        ax1.scatter(r["roc_auc"], r["test_value"], s=90, color=c, zorder=3)
+        ax1.annotate(r["model"], (r["roc_auc"], r["test_value"]),
+                     xytext=label_off.get(r["model"], (8, 6)),
+                     textcoords="offset points", fontsize=9)
+    ax1.axhline(refs["act_on_everyone"], ls="--", color="#8d99ae", label="act on everyone")
+    ax1.axhline(refs["perfect_foresight"], ls=":", color="#111", label="perfect foresight")
+    ax1.set_xlabel("Test ROC AUC"); ax1.set_ylabel("Test policy value (EUR)")
+    ax1.yaxis.set_major_formatter(eur)
+    ax1.set_title("All models and reference policies")
+    ax1.legend(fontsize=8, loc="center right")
+
+    # Right: zoom on the three models with 95% bootstrap CI bars on both axes
+    if boot is not None:
+        b = boot[boot["model"].isin(["logreg", "random_forest", "lightgbm"])]
+        for _, r in b.iterrows():
+            c = _MODEL_COLORS.get(r["model"], "#333")
+            ax2.errorbar(
+                r["auc_mean"], r["value_mean"],
+                xerr=[[r["auc_mean"] - r["auc_lo"]], [r["auc_hi"] - r["auc_mean"]]],
+                yerr=[[r["value_mean"] - r["value_lo"]], [r["value_hi"] - r["value_mean"]]],
+                fmt="o", color=c, capsize=4, markersize=8, elinewidth=1.5, zorder=3)
+            ax2.annotate(r["model"], (r["auc_mean"], r["value_mean"]),
+                         xytext=(8, 6), textcoords="offset points", fontsize=9)
+        ax2.set_xlabel("Test ROC AUC (95% CI)")
+        ax2.set_ylabel("Test policy value (EUR, 95% CI)")
+        ax2.yaxis.set_major_formatter(eur)
+        ax2.set_title("Zoom: three models with 95% bootstrap CIs")
+    fig.suptitle("Higher AUC did not mean more money", fontsize=13, y=1.00)
     fig.tight_layout()
     return fig
 
@@ -1131,7 +1155,7 @@ def make_model_figures(art: dict) -> list[Path]:
                          "model_02_roc_pr"))
     paths.append(savefig(fig_model_calibration(art["y_test"], art["raw_test"], art["pred_test"],
                                                art["final_name"]), "model_03_calibration"))
-    paths.append(savefig(fig_model_auc_vs_value(art["comparison"], art["refs"]),
+    paths.append(savefig(fig_model_auc_vs_value(art["comparison"], art["refs"], art.get("boot")),
                          "model_04_auc_vs_value"))
     paths.append(savefig(fig_model_value_sensitivity(art["sens"]), "model_05_value_sensitivity"))
     paths.append(savefig(fig_model_threshold_curve(
