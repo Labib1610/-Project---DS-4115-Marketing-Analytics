@@ -17,6 +17,18 @@ data/processed/*.parquet
 # Jupyter
 .ipynb_checkpoints/
 
+# Test and tool caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+
+# Run logs and background-run leftovers
+*.log
+nohup.out
+*.pid
+.run_*
+
 # OS
 .DS_Store
 Thumbs.db
