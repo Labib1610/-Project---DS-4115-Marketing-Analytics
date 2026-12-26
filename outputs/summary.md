@@ -514,10 +514,10 @@ Duplicates instead inflate the *honest* score itself: honest 0.844 vs honest_ded
 <!-- /stage:model -->
 
 <!-- stage:forecast -->
-## Forecast Stage — 2026-12-26T18:09:27+00:00  git f4ef637
+## Forecast Stage — 2026-12-26T19:01:39+00:00  git f3a11a1
 
 ### 1. Run info
-- UTC: 2026-12-26T18:09:27+00:00 · git f4ef637 · Python 3.12.3 · statsmodels 0.15.0
+- UTC: 2026-12-26T19:01:39+00:00 · git f3a11a1 · Python 3.12.3 · statsmodels 0.15.0
 - Timing per step: see the terminal `[step i/N]` lines (tee'd to outputs/logs/).
 
 ### 2. On the books
@@ -565,39 +565,63 @@ Share of final rooms already on the books rises as the night approaches; the res
 | hotel        | method          |   mae |   rmse |   bias |   fit_seconds |
 |:-------------|:----------------|------:|-------:|-------:|--------------:|
 | City Hotel   | holt_winters    | 10.99 |  12.81 |  -8.65 |          0.14 |
-| City Hotel   | prophet         | 13.18 |  16.56 |   1.19 |          0.07 |
-| City Hotel   | sarimax_fourier | 82.23 |  92.56 | -82.05 |          0.41 |
+| City Hotel   | prophet         | 13.18 |  16.56 |   1.19 |          0.08 |
+| City Hotel   | sarimax_fourier | 82.23 |  92.56 | -82.05 |          0.63 |
 | City Hotel   | seasonal_naive  | 14.16 |  21.56 | -10.48 |          0    |
-| Resort Hotel | holt_winters    | 12.58 |  14.29 |  -8.49 |          0.11 |
-| Resort Hotel | prophet         | 28.5  |  30.47 |  28.37 |          0.07 |
+| Resort Hotel | holt_winters    | 12.58 |  14.29 |  -8.49 |          0.1  |
+| Resort Hotel | prophet         | 28.5  |  30.47 |  28.37 |          0.08 |
 | Resort Hotel | sarimax_fourier | 22.52 |  24.79 |  22.38 |          1.8  |
 | Resort Hotel | seasonal_naive  |  7.99 |  12.41 |  -0.92 |          0    |
 
 *Holt-Winters is the steadiest; SARIMAX and Prophet are unstable with under two years of history (short-history caveat).*
 
 ### 6. Monthly cancellation-rate forecast
-| method         |   horizon |   mae_all |   n_all |   mae_test |   n_test |
-|:---------------|----------:|----------:|--------:|-----------:|---------:|
-| model_mean     |         1 |    0.0266 |      24 |     0.0489 |       10 |
-| model_mean     |         3 |    0.0266 |      24 |     0.0489 |       10 |
-| last_month     |         1 |    0.0381 |      24 |     0.038  |       10 |
-| last_month     |         3 |    0.0754 |      24 |     0.0971 |       10 |
-| seasonal_naive |         1 |    0.0493 |      24 |     0.05   |       10 |
-| seasonal_naive |         3 |    0.0493 |      24 |     0.05   |       10 |
-| seasonal_trend |         1 |    0.0651 |      24 |     0.0343 |       10 |
-| seasonal_trend |         3 |    0.1019 |      22 |     0.0439 |       10 |
+| method         |   horizon | period   | in_sample   |      mae |   n |
+|:---------------|----------:|:---------|:------------|---------:|----:|
+| model_mean     |         1 | train    | True        | nan      |   0 |
+| model_mean     |         1 | valid    | True        | nan      |   0 |
+| model_mean     |         1 | test     | False       |   0.0489 |  10 |
+| model_mean     |         3 | train    | True        | nan      |   0 |
+| model_mean     |         3 | valid    | True        | nan      |   0 |
+| model_mean     |         3 | test     | False       |   0.0489 |  10 |
+| last_month     |         1 | train    | False       |   0.0358 |   8 |
+| last_month     |         1 | valid    | False       |   0.0413 |   6 |
+| last_month     |         1 | test     | False       |   0.038  |  10 |
+| last_month     |         3 | train    | False       |   0.0642 |   8 |
+| last_month     |         3 | valid    | False       |   0.0542 |   6 |
+| last_month     |         3 | test     | False       |   0.0971 |  10 |
+| seasonal_naive |         1 | train    | False       |   0.0554 |   8 |
+| seasonal_naive |         1 | valid    | False       |   0.0401 |   6 |
+| seasonal_naive |         1 | test     | False       |   0.05   |  10 |
+| seasonal_naive |         3 | train    | False       |   0.0554 |   8 |
+| seasonal_naive |         3 | valid    | False       |   0.0401 |   6 |
+| seasonal_naive |         3 | test     | False       |   0.05   |  10 |
+| seasonal_trend |         1 | train    | False       |   0.112  |   8 |
+| seasonal_trend |         1 | valid    | False       |   0.054  |   6 |
+| seasonal_trend |         1 | test     | False       |   0.0343 |  10 |
+| seasonal_trend |         3 | train    | False       |   0.2332 |   6 |
+| seasonal_trend |         3 | valid    | False       |   0.0673 |   6 |
+| seasonal_trend |         3 | test     | False       |   0.0439 |  10 |
 
 ### 7. Recalibration
-|   weight | hotel        |   nightly_mae |   nightly_bias |   brier |   auc |
-|---------:|:-------------|--------------:|---------------:|--------:|------:|
-|      0   | City Hotel   |         13.36 |          -9.6  |    0.16 |  0.83 |
-|      0   | Resort Hotel |         21.28 |         -21.14 |    0.16 |  0.85 |
-|      0.5 | City Hotel   |         14.4  |          -5.26 |    0.16 |  0.83 |
-|      0.5 | Resort Hotel |         12.6  |         -11.82 |    0.15 |  0.84 |
-|      1   | City Hotel   |         18.82 |          -0.95 |    0.17 |  0.83 |
-|      1   | Resort Hotel |         10.3  |          -2.53 |    0.15 |  0.84 |
+**Target method chosen honestly on non-test origins only: `last_month`.** The earlier `seasonal_trend` choice was informed by the test months (it was scored there), so it was test-leaking; on the pre-test origins it is in fact the worst of the three candidates. `seasonal_trend` is kept below only as a reported sensitivity row (`target_method` column); `model_mean` is excluded from the choice because its train/valid months are in-sample.
 
-*Shifting each month's probabilities to the forecast rate helps where the seasonal swing is large (the resort: nightly MAE and bias drop sharply) and can add noise where the model was already calibrated (the city). The default weight is 1.0; the channel plan decides per hotel later.*
+| target_method   |   weight | hotel        |   nightly_mae |   nightly_bias |   brier |   auc |
+|:----------------|---------:|:-------------|--------------:|---------------:|--------:|------:|
+| last_month      |      0   | City Hotel   |         13.36 |          -9.6  |    0.16 |  0.83 |
+| last_month      |      0   | Resort Hotel |         21.28 |         -21.14 |    0.16 |  0.85 |
+| last_month      |      0.5 | City Hotel   |         15.02 |          -5.17 |    0.16 |  0.83 |
+| last_month      |      0.5 | Resort Hotel |         14.97 |         -14.17 |    0.15 |  0.85 |
+| last_month      |      1   | City Hotel   |         21.78 |          -0.78 |    0.17 |  0.82 |
+| last_month      |      1   | Resort Hotel |         10.58 |          -7.24 |    0.15 |  0.84 |
+| seasonal_trend  |      0   | City Hotel   |         13.36 |          -9.6  |    0.16 |  0.83 |
+| seasonal_trend  |      0   | Resort Hotel |         21.28 |         -21.14 |    0.16 |  0.85 |
+| seasonal_trend  |      0.5 | City Hotel   |         14.4  |          -5.26 |    0.16 |  0.83 |
+| seasonal_trend  |      0.5 | Resort Hotel |         12.6  |         -11.82 |    0.15 |  0.84 |
+| seasonal_trend  |      1   | City Hotel   |         18.82 |          -0.95 |    0.17 |  0.83 |
+| seasonal_trend  |      1   | Resort Hotel |         10.3  |          -2.53 |    0.15 |  0.84 |
+
+*With the honestly chosen method (`last_month`) the conclusion still holds: shifting each month's probabilities to the forecast rate helps where the seasonal swing is large (the resort: nightly MAE and bias drop) and adds noise where the model was already calibrated (the city, which gets worse). The default weight is 1.0; the channel plan decides per hotel later.*
 
 ### 8. Weekly demand and forward forecast
 - `fc_weekly_demand.csv`: 46 hotel-weeks of forecast vs actual room-nights at the planning lead (the channel plan's input).
@@ -619,7 +643,8 @@ Share of final rooms already on the books rises as the night approaches; the res
 - `outputs/figures/fc_08_forward_forecast.png`
 
 ### 11. Deviations and notes
-- `pickup_regression` stays accurate at long leads (it leans on last-year final), so City lead-90 MAE is far below the prototype's 23; `multiplicative_pickup` is kept bounded by the capacity clip rather than exploding.
-- SARIMAX/Prophet are under-identified with <2 years of daily history; Prophet warns its yearly seasonality is weakly identified.
+- `additive_pickup` at long leads (about 9–10 rooms) is far better than the CLAUDE.md prototype figure (which expected it to be worse than `otb_only` beyond 30 days). An independent loop re-computation confirms our value (resort lead 60: 9.96 vs 10.0), so the prototype figure was wrong, not the pipeline.
+- `pickup_regression` likewise stays accurate at long leads (it leans on last-year final), so City lead-90 MAE is far below the prototype's 23; `multiplicative_pickup` is kept bounded by the capacity clip rather than exploding.
+- SARIMAX is unstable with under two years of daily history: its resort test MAE differs across machines (22.5 on one, 17.0 on another), which is further evidence of the short-history problem; Prophet also warns its yearly seasonality is weakly identified.
 
 <!-- /stage:forecast -->
