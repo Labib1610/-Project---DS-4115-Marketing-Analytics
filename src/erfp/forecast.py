@@ -415,3 +415,51 @@ def nightly_cancel_check(df: pd.DataFrame, p: np.ndarray, mask) -> pd.DataFrame:
            .agg(expected=("p", "sum"), actual=("is_canceled", "sum"))
            .reset_index())
     return out
+
+
+# ---------------------------------------------------------------------------
+# Weekly demand and forward forecast
+# ---------------------------------------------------------------------------
+
+def _week_start(dates: pd.Series) -> pd.Series:
+    """Return the Monday of each date's week (Mon-Sun weeks)."""
+    dates = pd.to_datetime(dates)
+    return dates - pd.to_timedelta(dates.dt.day_of_week, unit="D")
+
+
+def weekly_demand(forecast_nights: pd.DataFrame, actual: pd.DataFrame,
+                  capacity: dict) -> pd.DataFrame:
+    """Return per hotel x week (Mon-Sun): forecast and actual room-nights, capacity room-nights,
+    and forecast occupancy. The weekly forecast is the sum of the nightly forecasts."""
+    f = forecast_nights.copy()
+    f["week_start"] = _week_start(f["date"])
+    a = actual.copy()
+    a["week_start"] = _week_start(a["date"])
+    fw = (f.groupby(["hotel", "week_start"], observed=True)
+          .agg(forecast_room_nights=("forecast", "sum"), nights=("date", "size")).reset_index())
+    aw = (a.groupby(["hotel", "week_start"], observed=True)
+          .agg(actual_room_nights=("actual", "sum")).reset_index())
+    out = fw.merge(aw, on=["hotel", "week_start"], how="left")
+    out["capacity_room_nights"] = out.apply(
+        lambda r: capacity.get(str(r["hotel"]), np.nan) * r["nights"], axis=1)
+    out["forecast_occupancy"] = out["forecast_room_nights"] / out["capacity_room_nights"]
+    return out.sort_values(["hotel", "week_start"]).reset_index(drop=True)
+
+
+def forward_forecast(series: pd.Series, start, weeks: int, method: str) -> pd.DataFrame:
+    """Return daily and weekly forecasts with 80% intervals beyond the data end (no OTB there)."""
+    start = pd.Timestamp(start)
+    end = start + pd.Timedelta(days=weeks * 7 - 1)
+    fit_end = series.index.max()
+    daily = ts_forecasts(series, fit_end, start, end, [method])
+    daily = daily[["date", "forecast", "lower", "upper"]].copy()
+    daily["freq"] = "daily"
+
+    d = daily.copy()
+    d["week_start"] = _week_start(d["date"])
+    weekly = (d.groupby("week_start", observed=True)
+              .agg(forecast=("forecast", "sum"), lower=("lower", "sum"),
+                   upper=("upper", "sum")).reset_index()
+              .rename(columns={"week_start": "date"}))
+    weekly["freq"] = "weekly"
+    return pd.concat([daily, weekly], ignore_index=True)
