@@ -313,13 +313,13 @@ None
 <!-- /stage:segment -->
 
 <!-- stage:model -->
-## Model Stage — 2026-12-25T19:14:07+00:00  git 5ed950c
+## Model Stage — 2026-12-25T19:22:15+00:00  git 3248974
 
 ### 1. Run Info
-- UTC: 2026-12-25T19:14:07+00:00  (quick=False)
-- Git: 5ed950c
+- UTC: 2026-12-25T19:22:15+00:00  (quick=False)
+- Git: 3248974
 - Python 3.12.3 · scikit-learn 1.10.0 · lightgbm 4.7.0
-- Timing (s): {'1_load': 0.05, '2_baseline': 0.06, '3_tune': 34.38, '4_segment_check': 1.12, '5_imbalance': 9.12, '6_calibrate': 1.73, '7_decisions': 0.23, '8_test_eval': 16.16, '9_leakage': 3.86, '10_explain': 1.34, '11_lite': 2.53, '12_nightly': 0.49, '13_predictions': 12.65, '14_save': 0.33, '15_figures': 2.04}
+- Timing (s): {'1_load': 0.05, '2_baseline': 0.05, '3_tune': 33.21, '4_segment_check': 1.12, '5_imbalance': 10.25, '6_calibrate': 1.61, '7_decisions': 0.22, '8_test_eval': 16.13, '9_leakage': 3.9, '10_explain': 1.33, '11_lite': 2.35, '12_nightly': 0.49, '13_predictions': 12.79, '14_save': 0.28, '15_figures': 2.11}
 
 ### 2. Data and Splits
 | split   |   bookings |   cancel_rate |
@@ -477,7 +477,7 @@ Duplicates instead inflate the *honest* score itself: honest 0.844 vs honest_ded
 - Test AUC — LightGBM 0.7103, logreg 0.6778, chosen 0.7103.
 - With advance_paid (artifact, not used): 0.7745.
 - Value kept vs the full model: 83.8%.
-- Template: `outputs/templates/booking_log_template.csv`.
+- Template: `outputs/templates/booking_log_template.csv`. `room_rate` is in the hotel's own currency; weekend nights follow the Bangladesh weekend (Thursday and Friday nights, `lite.template_weekend_nights`).
 
 ### 12. Nightly Check
 | hotel        |   mae_final |   bias_final |   mae_rate |   bias_rate |   nights |
@@ -508,6 +508,7 @@ Duplicates instead inflate the *honest* score itself: honest 0.844 vs honest_ded
 
 ### 15. Deviations and Notes
 - Tree preprocessors emit numpy arrays so LightGBM does not choke on one-hot feature names that contain spaces/slashes.
-- The lite weekend-night share is computed on the stored arrival_date's Sunday/Monday weekday, which reproduces the dataset's stays_in_weekend_nights (the reconstructed arrival dates sit one day ahead of the true calendar).
+- Arrival dates are correct (1 Jul 2015 is a Wednesday); the source simply counts the Sunday/Monday nights of the recorded dates as weekend nights, which we keep only for dataset lite features. Template inputs use the Bangladesh weekend (Thursday/Friday nights, `lite.template_weekend_nights`).
+- **Resort calibration gap (test period).** On the Resort Hotel test months the model under-predicts cancellations: predicted cancel rate 27.5% vs actual 35.1%, and expected cancelled rooms per night run about 21 below actual (MAE 21 rooms). Calibration was fitted on the winter validation months (Jan–Mar), which cancel less than the Jun–Aug test peak, so probabilities are low for the test season. A later stage will shift the probabilities to each month's forecast cancellation rate before the overbooking plan uses them.
 
 <!-- /stage:model -->

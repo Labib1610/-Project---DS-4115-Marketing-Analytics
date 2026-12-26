@@ -975,6 +975,15 @@ def run_model(figures: bool = True, quick: bool = False) -> None:
         p_final_all = calibrated[final_name].predict_proba(df)[:, 1]
         nightly_summary, nightly_detail = M.nightly_check(df, masks, p_final_all, p_rt_all)
         save_csv(nightly_summary, tables / "model_nightly_check.csv")
+        # Resort test-period calibration gap (used in Deviations and Notes)
+        resort_mask = (df["hotel"].astype(str) == "Resort Hotel").to_numpy() & masks["test"]
+        _rn = nightly_summary[nightly_summary["hotel"] == "Resort Hotel"].iloc[0]
+        resort_gap = {
+            "pred_rate": float(p_final_all[resort_mask].mean()),
+            "actual_rate": float(y[resort_mask].mean()),
+            "mae_rooms": float(_rn["mae_final"]),
+            "bias_rooms": float(_rn["bias_final"]),
+        }
 
     # --- 13. Predictions, reasons, risk bands ---
     with timed("13_predictions"):
@@ -1080,7 +1089,7 @@ def run_model(figures: bool = True, quick: bool = False) -> None:
             split_summary, tuning_winners, seg_check, imbalance, calibration,
             comparison, thresholds, final_name, refs, sens, boot, leakage,
             shap_global, risk_bands_tbl, reason_examples, lite_row, nightly_summary,
-            fig_paths, quick, boot_pairs, boot_choice,
+            fig_paths, quick, boot_pairs, boot_choice, resort_gap,
         )
         write_summary_section("model", md)
 
@@ -1099,7 +1108,7 @@ def _build_model_summary(
     split_summary, tuning_winners, seg_check, imbalance, calibration,
     comparison, thresholds, final_name, refs, sens, boot, leakage,
     shap_global, risk_bands_tbl, reason_examples, lite_row, nightly_summary,
-    fig_paths, quick, boot_pairs=None, boot_choice=None,
+    fig_paths, quick, boot_pairs=None, boot_choice=None, resort_gap=None,
 ) -> str:
     import platform
     import sklearn
@@ -1284,9 +1293,21 @@ def _build_model_summary(
     lines.append("### 15. Deviations and Notes")
     lines.append("- Tree preprocessors emit numpy arrays so LightGBM does not choke on one-hot "
                  "feature names that contain spaces/slashes.")
-    lines.append("- The lite weekend-night share is computed on the stored arrival_date's "
-                 "Sunday/Monday weekday, which reproduces the dataset's stays_in_weekend_nights "
-                 "(the reconstructed arrival dates sit one day ahead of the true calendar).")
+    lines.append("- Arrival dates are correct (1 Jul 2015 is a Wednesday); the source simply counts "
+                 "the Sunday/Monday nights of the recorded dates as weekend nights, which we keep "
+                 "only for dataset lite features. Template inputs use the Bangladesh weekend "
+                 "(Thursday/Friday nights, `lite.template_weekend_nights`).")
+    if resort_gap is not None:
+        lines.append(
+            f"- **Resort calibration gap (test period).** On the Resort Hotel test months the model "
+            f"under-predicts cancellations: predicted cancel rate {resort_gap['pred_rate']:.1%} vs "
+            f"actual {resort_gap['actual_rate']:.1%}, and expected cancelled rooms per night run "
+            f"about {abs(resort_gap['bias_rooms']):.0f} below actual (MAE "
+            f"{resort_gap['mae_rooms']:.0f} rooms). Calibration was fitted on the winter validation "
+            f"months (Jan–Mar), which cancel less than the Jun–Aug test peak, so probabilities are "
+            f"low for the test season. A later stage will shift the probabilities to each month's "
+            f"forecast cancellation rate before the overbooking plan uses them."
+        )
     if quick:
         lines.append("- This section was produced with `--quick` (tiny grids, subsampled training); "
                      "numbers differ from a full run.")
