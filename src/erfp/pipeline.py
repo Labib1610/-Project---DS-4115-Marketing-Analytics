@@ -1444,17 +1444,27 @@ def run_forecast(figures: bool = True, quick: bool = False) -> None:
         crf = F.cancel_rate_forecasts(monthly, crcfg["horizons"], origins,
                                       crcfg["methods"], crcfg["trend_window_months"])
         save(crf, "fc_cancel_rate_forecasts")
-        test_months = [f"2017-{m:02d}" for m in range(4, 9)]
+        # Score by model period: train (Sep-Dec 2016), valid (Jan-Mar 2017), test (Apr-Aug 2017).
+        periods = {
+            "train": [f"2016-{m:02d}" for m in range(9, 13)],
+            "valid": [f"2017-{m:02d}" for m in range(1, 4)],
+            "test": [f"2017-{m:02d}" for m in range(4, 9)],
+        }
         cr_rows = []
         for method in crcfg["methods"]:
             for horizon in crcfg["horizons"]:
                 d = crf[(crf["method"] == method) & (crf["horizon"] == horizon)]
-                all_s = F.score(d["actual"], d["forecast"])
-                dt = d[d["target_month"].isin(test_months)]
-                test_s = F.score(dt["actual"], dt["forecast"])
-                cr_rows.append({"method": method, "horizon": horizon,
-                                "mae_all": all_s["mae"], "n_all": all_s["n"],
-                                "mae_test": test_s["mae"], "n_test": test_s["n"]})
+                for period, months in periods.items():
+                    # model_mean is in-sample before the test window; score it on test only.
+                    in_sample = (method == "model_mean" and period != "test")
+                    if in_sample:
+                        cr_rows.append({"method": method, "horizon": horizon, "period": period,
+                                        "in_sample": True, "mae": np.nan, "n": 0})
+                        continue
+                    dp = d[d["target_month"].isin(months)]
+                    s = F.score(dp["actual"], dp["forecast"])
+                    cr_rows.append({"method": method, "horizon": horizon, "period": period,
+                                    "in_sample": False, "mae": s["mae"], "n": s["n"]})
         cr_scores = pd.DataFrame(cr_rows)
         save(cr_scores, "fc_cancel_rate_scores")
 
