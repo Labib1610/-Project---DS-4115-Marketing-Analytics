@@ -302,3 +302,116 @@ def ts_forecasts(series: pd.Series, fit_end, start, end, methods: list[str],
     out = pd.concat(rows, ignore_index=True) if rows else pd.DataFrame(
         columns=["date", "method", "forecast", "lower", "upper", "fit_seconds"])
     return out[(out["date"] >= start) & (out["date"] <= end)]
+
+
+# ---------------------------------------------------------------------------
+# Monthly cancellation-rate forecasts
+# ---------------------------------------------------------------------------
+
+def monthly_cancel_rates(df: pd.DataFrame, predictions: pd.DataFrame) -> pd.DataFrame:
+    """Return per hotel x arrival month: actual cancel rate, bookings and mean calibrated probability."""
+    m = df[["booking_id", "hotel", "arrival_date", "is_canceled"]].merge(
+        predictions[["booking_id", "p_cal"]], on="booking_id", how="left")
+    m["month"] = m["arrival_date"].dt.to_period("M").astype(str)
+    out = (m.groupby(["hotel", "month"], observed=True)
+           .agg(cancel_rate=("is_canceled", "mean"),
+                bookings=("is_canceled", "size"),
+                mean_p=("p_cal", "mean"))
+           .reset_index())
+    return out
+
+
+def cancel_rate_forecasts(monthly: pd.DataFrame, horizons, origins, methods,
+                          trend_window) -> pd.DataFrame:
+    """For every target month and horizon h, forecast the rate using only months <= target - h."""
+    start = pd.Period(origins["start"], "M")
+    end = pd.Period(origins["end"], "M")
+    targets = pd.period_range(start, end, freq="M")
+    rows = []
+    for hotel, g in monthly.groupby("hotel", observed=True):
+        rate = {pd.Period(r.month, "M"): r.cancel_rate for r in g.itertuples()}
+        meanp = {pd.Period(r.month, "M"): r.mean_p for r in g.itertuples()}
+        for target in targets:
+            if target not in rate:
+                continue
+            actual = rate[target]
+            for h in horizons:
+                cutoff = target - h
+                known = [m for m in rate if m <= cutoff]
+                for method in methods:
+                    fc = np.nan
+                    if method == "model_mean":
+                        fc = meanp.get(target, np.nan)      # model's own monthly average
+                    elif method == "last_month":
+                        if known:
+                            fc = rate[max(known)]
+                    elif method == "seasonal_naive":
+                        fc = rate.get(target - 12, np.nan)
+                    elif method == "seasonal_trend":
+                        base = rate.get(target - 12, np.nan)
+                        recent = [rate[cutoff - i] for i in range(trend_window)
+                                  if (cutoff - i) in rate]
+                        year_ago = [rate[cutoff - i - 12] for i in range(trend_window)
+                                    if (cutoff - i - 12) in rate]
+                        if not np.isnan(base) and recent and year_ago and sum(year_ago) > 0:
+                            fc = base * (sum(recent) / sum(year_ago))
+                    rows.append({"hotel": hotel, "target_month": str(target),
+                                 "horizon": h, "method": method,
+                                 "forecast": fc, "actual": actual})
+    return pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------------------
+# Seasonal recalibration
+# ---------------------------------------------------------------------------
+
+def _logit(p):
+    p = np.clip(p, 1e-6, 1 - 1e-6)
+    return np.log(p / (1 - p))
+
+
+def _sigmoid(x):
+    return 1.0 / (1.0 + np.exp(-x))
+
+
+def recalibrate(p: np.ndarray, groups: pd.Series, target_by_group: pd.Series,
+                weight: float) -> np.ndarray:
+    """Shift probabilities on the logit scale, per group, so each group's mean equals
+    mean(p) + weight * (target - mean(p)). Root-finds the shift (brentq); ranking is preserved."""
+    from scipy.optimize import brentq
+    p = np.asarray(p, dtype=float)
+    groups = pd.Series(np.asarray(groups)).reset_index(drop=True)
+    out = p.copy()
+    for g, idx in groups.groupby(groups).groups.items():
+        sel = np.asarray(idx, dtype=int)
+        base = p[sel]
+        cur_mean = base.mean()
+        if g not in target_by_group.index or pd.isna(target_by_group[g]):
+            continue
+        target_mean = cur_mean + weight * (float(target_by_group[g]) - cur_mean)
+        target_mean = float(np.clip(target_mean, 1e-6, 1 - 1e-6))
+        if abs(target_mean - cur_mean) < 1e-12:
+            continue
+        lg = _logit(base)
+
+        def gap(delta):
+            return _sigmoid(lg + delta).mean() - target_mean
+
+        try:
+            delta = brentq(gap, -20, 20, xtol=1e-10)
+        except ValueError:
+            delta = -20.0 if gap(0) > 0 else 20.0     # target beyond reach -> clamp
+        out[sel] = _sigmoid(lg + delta)
+    return np.clip(out, 1e-6, 1 - 1e-6)
+
+
+def nightly_cancel_check(df: pd.DataFrame, p: np.ndarray, mask) -> pd.DataFrame:
+    """Return per hotel x night: expected cancelled rooms (sum of p over covering bookings) and actual."""
+    from erfp.occupancy import expand_nights
+    sub = df.loc[mask].copy()
+    sub["p"] = np.asarray(p)[np.asarray(mask)]
+    exp = expand_nights(sub, stayed_only=False, extra_cols=["p"])
+    out = (exp.groupby(["hotel", "date"], observed=True)
+           .agg(expected=("p", "sum"), actual=("is_canceled", "sum"))
+           .reset_index())
+    return out
