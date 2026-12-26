@@ -1,0 +1,11 @@
+hotel,lead,method,valid_mae
+City Hotel,7,additive_pickup,7.776388888888889
+City Hotel,14,pickup_regression,12.175172750182794
+City Hotel,30,pickup_regression,17.89983652589961
+City Hotel,60,pickup_regression,21.045017802944493
+City Hotel,90,pickup_regression,24.466197338177132
+Resort Hotel,7,pickup_regression,8.744196223992553
+Resort Hotel,14,pickup_regression,13.315577289496177
+Resort Hotel,30,pickup_regression,16.05761213251969
+Resort Hotel,60,additive_pickup,17.302777777777777
+Resort Hotel,90,pickup_regression,21.496289176114264
