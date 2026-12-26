@@ -1170,3 +1170,184 @@ def make_model_figures(art: dict) -> list[Path]:
     paths.append(savefig(fig_model_nightly_check(art["nightly"]), "model_11_nightly_check"))
     paths.append(savefig(fig_model_imbalance(art["imbalance"]), "model_12_imbalance"))
     return paths
+
+
+# ---------------------------------------------------------------------------
+# Demand-forecast figures (fc_01 .. fc_08)
+# ---------------------------------------------------------------------------
+
+def fig_fc_booking_curves(curve, leads) -> plt.Figure:
+    """fc_01: share of final rooms on the books vs days before arrival, per hotel, one line per season."""
+    set_style()
+    hotels = list(curve["hotel"].unique())
+    fig, axes = plt.subplots(1, len(hotels), figsize=(6.5 * len(hotels), 5), squeeze=False)
+    for ax, hotel in zip(axes[0], hotels):
+        d = curve[curve["hotel"] == hotel]
+        for season, g in d.groupby("season"):
+            g = g.sort_values("lead", ascending=False)
+            ax.plot(g["lead"], g["mean_share"], marker="o", label=season)
+        ax.invert_xaxis()
+        ax.set_xlabel("Days before arrival (lead)")
+        ax.set_ylabel("Share of final rooms on the books")
+        ax.yaxis.set_major_formatter(mticker.PercentFormatter(1.0))
+        ax.set_title(hotel); ax.legend(fontsize=8, title="season")
+    fig.suptitle("Booking curves: how early each hotel fills", y=1.02)
+    fig.tight_layout()
+    return fig
+
+
+def fig_fc_error_by_lead(test_scores) -> plt.Figure:
+    """fc_02: test MAE vs lead per booking method, one panel per hotel; seasonal_naive flat reference."""
+    set_style()
+    hotels = list(test_scores["hotel"].unique())
+    fig, axes = plt.subplots(1, len(hotels), figsize=(6.5 * len(hotels), 5), squeeze=False)
+    for ax, hotel in zip(axes[0], hotels):
+        d = test_scores[test_scores["hotel"] == hotel]
+        for method, g in d.groupby("method"):
+            g = g.sort_values("lead")
+            style = "k--" if method == "seasonal_naive" else "-o"
+            ax.plot(g["lead"], g["mae"], style if method == "seasonal_naive" else "-o",
+                    label=method)
+        ax.set_xlabel("Lead (days before the night)"); ax.set_ylabel("Test MAE (rooms/night)")
+        ax.set_title(hotel); ax.legend(fontsize=7)
+    fig.suptitle("Forecast error by lead and method (test)", y=1.02)
+    fig.tight_layout()
+    return fig
+
+
+def fig_fc_resort_test_forecast(bf_plan, selected, capacity, planning_lead, hotel="Resort Hotel") -> plt.Figure:
+    """fc_03: Resort test window — actual vs otb_30, selected method and seasonal_naive, with capacity."""
+    set_style()
+    d = bf_plan[bf_plan["hotel"] == hotel].sort_values("date")
+    sel = selected[(selected["hotel"] == hotel) & (selected["lead"] == planning_lead)]
+    sel_method = sel["method"].iloc[0] if len(sel) else "pickup_regression"
+    fig, ax = plt.subplots(figsize=(12, 5))
+    ax.plot(d["date"], d["actual"], color="#111", lw=1.4, label="actual")
+    ax.plot(d["date"], d["otb_only"], color="#8d99ae", lw=1.0, label=f"otb_{planning_lead}")
+    ax.plot(d["date"], d[sel_method], color="#2a9d8f", lw=1.1, label=f"selected ({sel_method})")
+    ax.plot(d["date"], d["seasonal_naive"], color="#e76f51", lw=1.0, ls="--", label="seasonal_naive")
+    ax.axhline(capacity.get(hotel, np.nan), color="#999", ls=":", label="capacity")
+    ax.set_xlabel("Night"); ax.set_ylabel("Rooms"); ax.set_title(f"{hotel}: forecast at lead {planning_lead} (test)")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def fig_fc_ts_models(ts_example, otb) -> plt.Figure:
+    """fc_04: fixed-origin time-series forecasts vs actual per hotel (test), with 80% intervals."""
+    set_style()
+    hotels = list(ts_example.keys())
+    fig, axes = plt.subplots(len(hotels), 1, figsize=(12, 4.5 * len(hotels)), squeeze=False)
+    for ax, hotel in zip(axes[:, 0], hotels):
+        act = otb[otb["hotel"] == hotel].set_index("date")["final"]
+        tsf = ts_example[hotel]
+        dmin, dmax = tsf["date"].min(), tsf["date"].max()
+        a = act[(act.index >= dmin) & (act.index <= dmax)]
+        ax.plot(a.index, a.values, color="#111", lw=1.3, label="actual")
+        for method, g in tsf.groupby("method"):
+            ax.plot(g["date"], g["forecast"], lw=1.0, label=method)
+            if g["lower"].notna().any():
+                ax.fill_between(g["date"], g["lower"], g["upper"], alpha=0.15)
+        ax.set_title(hotel); ax.set_ylabel("Rooms"); ax.legend(fontsize=7)
+    axes[-1, 0].set_xlabel("Night")
+    fig.suptitle("Time-series models vs actual (test, fixed origin)", y=1.01)
+    fig.tight_layout()
+    return fig
+
+
+def fig_fc_cancel_rate_monthly(crf) -> plt.Figure:
+    """fc_05: actual monthly cancel rate per hotel with h=1 forecasts (model_mean, seasonal_naive, seasonal_trend)."""
+    set_style()
+    d = crf[crf["horizon"] == 1].copy()
+    hotels = list(d["hotel"].unique())
+    show = ["model_mean", "seasonal_naive", "seasonal_trend"]
+    fig, axes = plt.subplots(len(hotels), 1, figsize=(12, 4.2 * len(hotels)), squeeze=False)
+    for ax, hotel in zip(axes[:, 0], hotels):
+        dh = d[d["hotel"] == hotel]
+        base = dh.drop_duplicates("target_month").sort_values("target_month")
+        ax.plot(base["target_month"], base["actual"], "k-o", lw=1.4, label="actual")
+        for method in show:
+            g = dh[dh["method"] == method].sort_values("target_month")
+            ax.plot(g["target_month"], g["forecast"], marker=".", label=method)
+        ax.set_title(hotel); ax.set_ylabel("Cancel rate")
+        ax.yaxis.set_major_formatter(mticker.PercentFormatter(1.0))
+        ax.tick_params(axis="x", rotation=60, labelsize=7); ax.legend(fontsize=7)
+    fig.suptitle("Monthly cancellation rate: actual vs h=1 forecasts", y=1.01)
+    fig.tight_layout()
+    return fig
+
+
+def fig_fc_recalibration_nightly(recal_nightly, hotel="Resort Hotel") -> plt.Figure:
+    """fc_06: Resort test nights — actual cancelled rooms vs expected before and after recalibration."""
+    set_style()
+    fig, ax = plt.subplots(figsize=(12, 5))
+    after = recal_nightly["after"]
+    da = after[after["hotel"] == hotel].sort_values("date")
+    ax.plot(da["date"], da["actual"], color="#111", lw=1.4, label="actual")
+    if recal_nightly.get("before") is not None:
+        db = recal_nightly["before"]
+        db = db[db["hotel"] == hotel].sort_values("date")
+        ax.plot(db["date"], db["expected"], color="#8d99ae", lw=1.0, label="expected (before)")
+    ax.plot(da["date"], da["expected"], color="#2a9d8f", lw=1.1, label="expected (after recalibration)")
+    ax.set_xlabel("Night"); ax.set_ylabel("Cancelled rooms")
+    ax.set_title(f"{hotel}: expected vs actual cancelled rooms per night")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def fig_fc_weekly_demand(weekly, capacity) -> plt.Figure:
+    """fc_07: test weeks — forecast vs actual room-nights per hotel with capacity."""
+    set_style()
+    hotels = list(weekly["hotel"].unique())
+    fig, axes = plt.subplots(len(hotels), 1, figsize=(12, 4.2 * len(hotels)), squeeze=False)
+    for ax, hotel in zip(axes[:, 0], hotels):
+        d = weekly[weekly["hotel"] == hotel].sort_values("week_start")
+        ax.plot(d["week_start"], d["actual_room_nights"], "k-o", lw=1.3, label="actual")
+        ax.plot(d["week_start"], d["forecast_room_nights"], color="#2a9d8f", marker="s",
+                lw=1.1, label="forecast")
+        ax.plot(d["week_start"], d["capacity_room_nights"], color="#999", ls=":", label="capacity")
+        ax.set_title(hotel); ax.set_ylabel("Room-nights / week"); ax.legend(fontsize=8)
+    axes[-1, 0].set_xlabel("Week (Mon)")
+    fig.suptitle("Weekly demand: forecast vs actual (channel-plan input)", y=1.01)
+    fig.tight_layout()
+    return fig
+
+
+def fig_fc_forward_forecast(forward, otb, capacity, weeks_back=12) -> plt.Figure:
+    """fc_08: 13-week forward daily forecast per hotel with 80% interval, last 12 weeks of actuals, capacity."""
+    set_style()
+    hotels = list(forward["hotel"].unique())
+    fig, axes = plt.subplots(len(hotels), 1, figsize=(12, 4.2 * len(hotels)), squeeze=False)
+    for ax, hotel in zip(axes[:, 0], hotels):
+        d = forward[(forward["hotel"] == hotel) & (forward["freq"] == "daily")].sort_values("date")
+        act = otb[otb["hotel"] == hotel].set_index("date")["final"]
+        tail = act[act.index > act.index.max() - pd.Timedelta(days=weeks_back * 7)]
+        ax.plot(tail.index, tail.values, color="#111", lw=1.2, label="actual (recent)")
+        ax.plot(d["date"], d["forecast"], color="#2a9d8f", lw=1.1, label="forward forecast")
+        if d["lower"].notna().any():
+            ax.fill_between(d["date"], d["lower"], d["upper"], alpha=0.2, label="80% interval")
+        ax.axhline(capacity.get(hotel, np.nan), color="#999", ls=":", label="capacity")
+        ax.set_title(hotel); ax.set_ylabel("Rooms"); ax.legend(fontsize=8)
+    axes[-1, 0].set_xlabel("Night")
+    fig.suptitle("13-week forward forecast", y=1.01)
+    fig.tight_layout()
+    return fig
+
+
+def make_forecast_figures(curve, test_scores, selected, otb, booking_test, ts_scores,
+                          ts_example, crf, recal_nightly, weekly, forward, capacity,
+                          planning_lead) -> list[Path]:
+    """Generate all eight forecast figures and return their paths."""
+    leads = sorted(test_scores["lead"].unique())
+    paths = []
+    paths.append(savefig(fig_fc_booking_curves(curve, leads), "fc_01_booking_curves"))
+    paths.append(savefig(fig_fc_error_by_lead(test_scores), "fc_02_error_by_lead"))
+    paths.append(savefig(fig_fc_resort_test_forecast(booking_test[planning_lead], selected,
+                                                     capacity, planning_lead), "fc_03_resort_test_forecast"))
+    paths.append(savefig(fig_fc_ts_models(ts_example, otb), "fc_04_ts_models"))
+    paths.append(savefig(fig_fc_cancel_rate_monthly(crf), "fc_05_cancel_rate_monthly"))
+    paths.append(savefig(fig_fc_recalibration_nightly(recal_nightly), "fc_06_recalibration_nightly"))
+    paths.append(savefig(fig_fc_weekly_demand(weekly, capacity), "fc_07_weekly_demand"))
+    paths.append(savefig(fig_fc_forward_forecast(forward, otb, capacity), "fc_08_forward_forecast"))
+    return paths
