@@ -131,7 +131,10 @@ def lite_frame(df: pd.DataFrame, from_template: bool = False) -> pd.DataFrame:
             arrival, nights, _template_weekend_weekdays())
         out["adults"] = df["adults"].to_numpy()
         out["children"] = df["children"].to_numpy()
-        out["room_rate"] = df["room_rate"].to_numpy()
+        room_rate = df["room_rate"].to_numpy(dtype=float)
+        typical = lite_cfg.get("typical_rate")
+        typical = float(typical) if typical else float(np.median(room_rate))
+        out["rate_index"] = room_rate / typical if typical else 0.0
         month = arrival.dt.month.to_numpy()
         out["month_sin"] = np.sin(2 * np.pi * month / 12)
         out["month_cos"] = np.cos(2 * np.pi * month / 12)
@@ -143,7 +146,14 @@ def lite_frame(df: pd.DataFrame, from_template: bool = False) -> pd.DataFrame:
         out["weekend_share"] = df["weekend_share"].to_numpy()
         out["adults"] = df["adults"].to_numpy()
         out["children"] = (df["children"] + df["babies"]).to_numpy()
-        out["room_rate"] = df["adr"].to_numpy()
+        # Typical rate = train-period median ADR of the same hotel (no leakage: train only).
+        sp = cfg["splits"]
+        train = df["arrival_date"] <= pd.Timestamp(sp["train_end"])
+        hotel_str = df["hotel"].astype(str)
+        med = df.loc[train].groupby(hotel_str[train])["adr"].median()
+        typical = hotel_str.map(med).to_numpy(dtype=float)
+        adr = df["adr"].to_numpy(dtype=float)
+        out["rate_index"] = np.where(typical > 0, adr / typical, 0.0)
         out["month_sin"] = df["month_sin"].to_numpy()
         out["month_cos"] = df["month_cos"].to_numpy()
         out["resort"] = (df["hotel"].astype(str) == "Resort Hotel").astype(int).to_numpy()

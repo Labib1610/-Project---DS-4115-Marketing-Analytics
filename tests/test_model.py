@@ -224,6 +224,31 @@ def test_template_weekend_thursday(cfg):
     assert L["weekend_share"].iloc[0] == pytest.approx(1.0)
 
 
+def test_lite_rate_index_scale_invariant(cfg):
+    """Multiplying every template room_rate by 130 leaves lite predictions unchanged."""
+    import joblib
+    from erfp.config import out_dir
+    from erfp.features import lite_frame
+    path = out_dir("models") / "cancel_model_lite.joblib"
+    if not path.exists():
+        pytest.skip("cancel_model_lite.joblib missing — run `python -m erfp model` first")
+    base = pd.DataFrame({
+        "booking_id": [1, 2, 3],
+        "booking_date": ["2017-05-01", "2017-05-02", "2017-05-03"],
+        "arrival_date": ["2017-06-01", "2017-06-10", "2017-07-02"],
+        "nights": [3, 2, 1], "adults": [2, 2, 1], "children": [0, 1, 0],
+        "channel": ["online_agent", "direct", "corporate"],
+        "room_rate": [100.0, 150.0, 120.0], "advance_paid": [0, 0, 0],
+        "status": ["stayed", "stayed", ""],
+    })
+    scaled = base.copy()
+    scaled["room_rate"] = scaled["room_rate"] * 130
+    model = joblib.load(path)
+    p1 = model.predict_proba(lite_frame(base, from_template=True))[:, 1]
+    p2 = model.predict_proba(lite_frame(scaled, from_template=True))[:, 1]
+    assert np.max(np.abs(p1 - p2)) < 1e-9
+
+
 def test_template_csv(cfg):
     from erfp.config import resolve
     path = resolve("outputs/templates/booking_log_template.csv")

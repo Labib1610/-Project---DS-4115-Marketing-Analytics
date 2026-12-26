@@ -238,9 +238,12 @@ lite:
   # Bangladesh weekend is Friday-Saturday, so the weekend NIGHTS are Thursday and
   # Friday. Template inputs use this; the dataset keeps the source's Sun/Mon rule.
   template_weekend_nights: ["Thursday", "Friday"]
-  # room_rate in the template is in the hotel's own currency (the model is
-  # scale-tolerant; it was trained on the dataset's ADR in EUR).
+  # room_rate is in the hotel's own currency. The model never sees the raw rate:
+  # it uses rate_index = room_rate / typical_rate, so the currency/scale cancels.
   room_rate_currency_note: "hotel's own currency"
+  # typical_rate for the template's rate_index. null -> use the median room_rate of
+  # the uploaded file. (The dataset uses each hotel's train-period median ADR.)
+  typical_rate: null
 
 reason_labels:                   # original column -> plain label for reason text
   lead_time: "Booked {value:.0f} days ahead"
