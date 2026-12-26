@@ -260,3 +260,32 @@ reason_labels:                   # original column -> plain label for reason tex
   agent: "Agent: {value}"
   segment_id: "Guest segment: {value}"
   _default: "{column}: {value}"
+
+forecast:
+  leads: [7, 14, 30, 60, 90]        # days before the night when the forecast is made
+  planning_lead: 30                 # lead used for the weekly table that feeds the channel plan
+  last_year_lag_days: 364           # same weekday one year earlier
+  pickup_history_weeks: 8           # additive/multiplicative pickup: last N realized same-weekday nights
+  windows:                          # by target night
+    valid: {fit_end: "2016-12-31", start: "2017-01-01", end: "2017-03-31"}
+    test:  {fit_end: "2017-03-31", start: "2017-04-01", end: "2017-08-31"}
+  clip_to_capacity: true            # forecasts clipped to [0, capacity] per hotel
+  booking_methods: [otb_only, seasonal_naive, additive_pickup, multiplicative_pickup,
+                    seasonal_pickup, pickup_regression]
+  ts_methods: [seasonal_naive, holt_winters, sarimax_fourier, prophet]
+  holt_winters: {trend: "add", damped_trend: true, seasonal: "add", seasonal_periods: 7}
+  sarimax: {order: [1, 0, 1], seasonal_order: [1, 0, 1, 7], fourier_terms: 3, maxiter: 200}
+  prophet: {yearly_seasonality: true, weekly_seasonality: true, daily_seasonality: false,
+            interval_width: 0.8}
+  forward: {start: "2017-09-01", weeks: 13}
+
+cancel_rate:
+  methods: [model_mean, last_month, seasonal_naive, seasonal_trend]
+  trend_window_months: 3            # seasonal_trend = same month last year x (last 3 months / same 3 months a year earlier)
+  horizons: [1, 3]                  # months between the last fully known month and the target month
+  origins: {start: "2016-09", end: "2017-08"}   # target months evaluated (need 14 months of history)
+  recalibration:
+    method: seasonal_trend          # forecast used as the target monthly mean
+    horizon: 1
+    weights: [0.0, 0.5, 1.0]        # 0 = no change, 1 = full shift to the forecast rate
+    default_weight: 1.0             # decided in advance; all weights are reported
