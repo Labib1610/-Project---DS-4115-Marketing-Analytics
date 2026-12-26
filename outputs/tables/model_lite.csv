@@ -1,2 +1,2 @@
-chosen,calibration,auc_lightgbm,auc_logreg,auc_chosen,auc_with_advance_paid,value_kept_vs_full,lite_test_value
-lightgbm,isotonic,0.7102775514927604,0.6778064253827946,0.7102775514927604,0.7745434249300397,0.8380106522728553,850024.779
+chosen,calibration,auc_lightgbm,auc_logreg,auc_chosen_uncalibrated,auc_chosen,auc_with_advance_paid,value_kept_vs_full,lite_test_value
+lightgbm,isotonic,0.7070549038390677,0.6793355658463172,0.7070549038390677,0.6978144758978841,0.7760549676196696,0.8200687673282641,831825.6704999999

@@ -6,7 +6,7 @@
     "weekend_share",
     "adults",
     "children",
-    "room_rate",
+    "rate_index",
     "month_sin",
     "month_cos",
     "resort",
@@ -17,8 +17,8 @@
     "channel_corporate",
     "channel_other"
   ],
-  "test_auc": 0.7102775514927604,
-  "auc_with_advance_paid": 0.7745434249300397,
-  "git_hash": "3248974",
-  "saved_utc": "2026-12-25T19:22:13.830944+00:00"
+  "test_auc": 0.6978144758978841,
+  "auc_with_advance_paid": 0.7760549676196696,
+  "git_hash": "3c9d569",
+  "saved_utc": "2026-12-26T13:16:44.595152+00:00"
 }

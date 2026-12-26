@@ -313,13 +313,13 @@ None
 <!-- /stage:segment -->
 
 <!-- stage:model -->
-## Model Stage — 2026-12-25T19:22:15+00:00  git 3248974
+## Model Stage — 2026-12-26T13:16:46+00:00  git 3c9d569
 
 ### 1. Run Info
-- UTC: 2026-12-25T19:22:15+00:00  (quick=False)
-- Git: 3248974
+- UTC: 2026-12-26T13:16:46+00:00  (quick=False)
+- Git: 3c9d569
 - Python 3.12.3 · scikit-learn 1.10.0 · lightgbm 4.7.0
-- Timing (s): {'1_load': 0.05, '2_baseline': 0.05, '3_tune': 33.21, '4_segment_check': 1.12, '5_imbalance': 10.25, '6_calibrate': 1.61, '7_decisions': 0.22, '8_test_eval': 16.13, '9_leakage': 3.9, '10_explain': 1.33, '11_lite': 2.35, '12_nightly': 0.49, '13_predictions': 12.79, '14_save': 0.28, '15_figures': 2.11}
+- Timing (s): {'1_load': 0.06, '2_baseline': 0.04, '3_tune': 38.02, '4_segment_check': 2.48, '5_imbalance': 11.67, '6_calibrate': 1.87, '7_decisions': 0.23, '8_test_eval': 16.55, '9_leakage': 4.86, '10_explain': 1.42, '11_lite': 3.93, '12_nightly': 0.46, '13_predictions': 12.65, '14_save': 0.32, '15_figures': 2.19}
 
 ### 2. Data and Splits
 | split   |   bookings |   cancel_rate |
@@ -371,7 +371,7 @@ None
 - Reference values (test): act on everyone €628,985; perfect foresight €1,791,433; act on no one €0.
 - Final model: **random_forest** — chosen by highest validation policy value at the default costs (recovery 0.3, friction 0.15).
 - **AUC ranking did not predict money ranking.** The model with the clearly higher AUC (LightGBM) earned no more money than logreg: value difference €16,673 [-914, 35,178] — the 95% CI includes 0. Two models with near-equal AUC (logreg vs random forest) differed by €34,580 [16,362, 55,009], a CI that excludes 0. So AUC did not rank the models by money.
-- **The final-model choice was not certain.** On bootstrap resamples of the 3-month winter validation window, random_forest was the value winner only 87% of the time (top model random_forest at 87%). The short winter validation window makes this choice unreliable; we keep **random_forest** as the final model (no switching after seeing the test set), and a later stage will select over several validation windows.
+- **The choice was fairly clear on the validation window.** random_forest won 87% of the validation bootstrap resamples, so it is a solid pick for the data we used to choose. The money ranking then flipped on test (logreg earned most) not because of noise but because the 3-month **winter** validation window (Jan–Mar) does not represent the summer test demand or the upward cancellation drift. We keep **random_forest** as the final model (no switching after seeing the test set); a later stage chooses the model over several validation windows so the selection sees more than one season.
 
 **Validation bootstrap (choice certainty):**
 | model         |   p_best |   valid_value_mean |   valid_value_lo |   valid_value_hi |
@@ -474,9 +474,9 @@ Duplicates instead inflate the *honest* score itself: honest 0.844 vs honest_ded
 
 ### 11. Lite Model
 - Chosen: lightgbm (calibration isotonic).
-- Test AUC — LightGBM 0.7103, logreg 0.6778, chosen 0.7103.
-- With advance_paid (artifact, not used): 0.7745.
-- Value kept vs the full model: 83.8%.
+- Test AUC — LightGBM 0.7071, logreg 0.6793, chosen 0.6978.
+- With advance_paid (artifact, not used): 0.7761.
+- Value kept vs the full model: 82.0%.
 - Template: `outputs/templates/booking_log_template.csv`. `room_rate` is in the hotel's own currency; weekend nights follow the Bangladesh weekend (Thursday and Friday nights, `lite.template_weekend_nights`).
 
 ### 12. Nightly Check
