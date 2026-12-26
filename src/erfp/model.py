@@ -648,15 +648,26 @@ def train_lite(df: pd.DataFrame, masks: dict, quick: bool = False) -> dict:
     chosen_name = max(val_value, key=val_value.get)
     chosen = candidates[chosen_name]
 
-    # Calibrate the chosen model on valid (lower-Brier method)
-    best_cal, best_brier, best_method = None, np.inf, None
+    # Calibrate the chosen model on valid. Prefer the lower-Brier method, but if
+    # isotonic lowers validation AUC by more than 0.005 vs sigmoid, choose sigmoid
+    # (isotonic's step function can create ties that hurt ranking on small data).
+    cals, briers, aucs = {}, {}, {}
     for method in cfg["model"]["calibration_methods"]:
         c = calibrate(chosen, Xva, yva, method)
-        b = brier_score_loss(yva, c.predict_proba(Xva)[:, 1])
-        if b < best_brier:
-            best_cal, best_brier, best_method = c, b, method
+        pv = c.predict_proba(Xva)[:, 1]
+        cals[method] = c
+        briers[method] = brier_score_loss(yva, pv)
+        aucs[method] = roc_auc_score(yva, pv)
+    if ("isotonic" in aucs and "sigmoid" in aucs
+            and aucs["isotonic"] < aucs["sigmoid"] - 0.005):
+        best_method = "sigmoid"
+    else:
+        best_method = min(briers, key=briers.get)
+    best_cal = cals[best_method]
 
     p_lite_all = best_cal.predict_proba(Xl)[:, 1]
+    # Report the AUC of the SAVED, CALIBRATED lite model (not the uncalibrated one).
+    auc_chosen_cal = float(roc_auc_score(yte, best_cal.predict_proba(Xl.loc[te])[:, 1]))
     auc_lgb = float(roc_auc_score(yte, best_lgb.predict_proba(Xl.loc[te])[:, 1]))
     auc_lr = float(roc_auc_score(yte, best_lr.predict_proba(Xl.loc[te])[:, 1]))
 
@@ -673,7 +684,8 @@ def train_lite(df: pd.DataFrame, masks: dict, quick: bool = False) -> dict:
     info = {
         "chosen": chosen_name, "calibration": best_method,
         "auc_lightgbm": auc_lgb, "auc_logreg": auc_lr,
-        "auc_chosen": auc_lgb if chosen_name == "lightgbm" else auc_lr,
+        "auc_chosen_uncalibrated": auc_lgb if chosen_name == "lightgbm" else auc_lr,
+        "auc_chosen": auc_chosen_cal,       # calibrated, saved model (reported everywhere)
         "auc_with_advance_paid": auc_ab,
         "features": list(Xl.columns),
     }
