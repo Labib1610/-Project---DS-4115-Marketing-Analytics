@@ -368,3 +368,45 @@ experiments:
       visitors_per_week: 2000        # ASSUMED for a 184-room resort; scaled for 100 rooms
       relative_effects: [0.10, 0.20, 0.30]
       design_effect: 0.20
+
+pricing:
+  sample:
+    exclude_duplicates: true
+    exclude_deposit_types: ["Non Refund"]   # recording artifact
+    min_adr: 0.01                           # drop complimentary stays
+    min_nights: 1                           # drop day-use rows
+  week:
+    freq: "W-SUN"                           # Monday-Sunday weeks by arrival date
+    season_from: week_start                 # a week's season = season of its Monday (never split a week)
+  quantity: room_nights                     # total_nights summed per cell
+  price: mean_adr                           # mean ADR per cell
+  naive_models:                             # hotel x week panel
+    - {name: pooled,        formula: "lq ~ lp + C(hotel)"}
+    - {name: month_fe,      formula: "lq ~ lp + C(hotel):C(month) + C(year)"}
+    - {name: week_of_year_fe, formula: "lq ~ lp + C(hotel):C(week_of_year) + C(year)"}
+  panel:
+    dimension: reserved_room_type           # main within-week comparison
+    min_cell_bookings: 10                   # a hotel x room type x week cell needs >= 10 bookings
+    fixed_effects: [hotel_week, hotel_dimension]
+    cluster: hotel_week
+    by_hotel: true
+    by_season: true                         # lp x season interaction (resort and city separately)
+  robustness:
+    min_cell_grid: [5, 10, 20]
+    placebo_next_week_price: true
+    market_segment_panel: true              # same design with market_segment instead of room type
+  price_cancel:
+    cell: [hotel, week, reserved_room_type] # going rate = mean log ADR within this cell
+    controls: [log_lead_time, total_nights, adults, children]
+    fixed_effects: [cell, market_segment, customer_type]
+    report_price_change: 0.10               # report the effect of paying 10% above the going rate
+  economics:
+    cost_share_of_adr: 0.25                 # ASSUMED variable cost of an occupied room-night (cleaning, utilities, amenities)
+    cost_share_grid: [0.20, 0.25, 0.30]
+    discounts: [0.10, 0.20, 0.30]
+    elasticity_scenarios: [-0.5, -1.0, -1.5, -2.0]   # added to the estimated values and CI bounds
+    capacity_binding_occupancy: 0.90        # median weekly occupancy at or above this = no spare rooms to sell
+    baseline_year: 2016                     # weekly room-nights and ADR for the scenarios
+    package:
+      value_share: 0.10                     # package worth 10% of the room rate to the guest (e.g. half board)
+      cost_share_of_value: 0.40             # ASSUMED: the hotel pays 40% of the package's face value

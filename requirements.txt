@@ -29,3 +29,5 @@ prophet>=1.1
 tqdm>=4.66
 # ---- policy tests ----
 dowhy>=0.12
+# ---- pricing ----
+pyfixest>=0.30
