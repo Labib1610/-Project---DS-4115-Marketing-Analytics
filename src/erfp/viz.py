@@ -1351,3 +1351,200 @@ def make_forecast_figures(curve, test_scores, selected, otb, booking_test, ts_sc
     paths.append(savefig(fig_fc_weekly_demand(weekly, capacity), "fc_07_weekly_demand"))
     paths.append(savefig(fig_fc_forward_forecast(forward, otb, capacity), "fc_08_forward_forecast"))
     return paths
+
+
+# ---------------------------------------------------------------------------
+# Policy-tests figures (pol_01 .. pol_09)
+# ---------------------------------------------------------------------------
+
+def fig_pol_channel_effects(effects: "pd.DataFrame") -> plt.Figure:
+    """pol_01: raw diff, matched ATT, IPW ATT, AIPW ATE with 95% CIs, overall and per hotel."""
+    set_style()
+    d = effects.copy()
+    d["label"] = d["method"] + " (" + d["scope"] + ")"
+    d = d.iloc[::-1]
+    fig, ax = plt.subplots(figsize=(9, max(4, 0.5 * len(d))))
+    y = np.arange(len(d))
+    est = d["estimate"].to_numpy() * 100
+    lo = (d["estimate"] - d["lo"]).to_numpy() * 100
+    hi = (d["hi"] - d["estimate"]).to_numpy() * 100
+    err = np.vstack([np.nan_to_num(lo), np.nan_to_num(hi)])
+    ax.errorbar(est, y, xerr=err, fmt="o", color="#2a9d8f", capsize=4)
+    ax.axvline(0, color="#999", ls=":")
+    ax.set_yticks(y); ax.set_yticklabels(d["label"], fontsize=8)
+    ax.set_xlabel("Effect on cancellation (percentage points)")
+    ax.set_title("Channel effect: raw gap vs adjusted estimates (95% CI)")
+    fig.tight_layout()
+    return fig
+
+
+def fig_pol_balance(balance: "pd.DataFrame", top: int = 20) -> plt.Figure:
+    """pol_02: love plot of |SMD| per covariate before vs after matching, with the 0.1 line."""
+    set_style()
+    d = balance.head(top).iloc[::-1]
+    y = np.arange(len(d))
+    fig, ax = plt.subplots(figsize=(9, max(4, 0.4 * len(d))))
+    ax.scatter(d["abs_smd_before"], y, color="#e76f51", label="before")
+    ax.scatter(d["abs_smd_after"], y, color="#2a9d8f", label="after")
+    ax.axvline(0.1, color="#999", ls="--", label="0.1 threshold")
+    ax.set_yticks(y); ax.set_yticklabels(d["covariate"], fontsize=7)
+    ax.set_xlabel("|standardised mean difference|")
+    ax.set_title("Covariate balance before vs after matching")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def fig_pol_propensity_overlap(ps, T, matched: "pd.DataFrame") -> plt.Figure:
+    """pol_03: propensity distributions, direct vs online agent, before and after matching."""
+    set_style()
+    ps = np.asarray(ps); T = np.asarray(T)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5), sharex=True)
+    bins = np.linspace(0, 1, 30)
+    ax1.hist(ps[T == 1], bins=bins, alpha=0.6, color="#2a9d8f", label="direct", density=True)
+    ax1.hist(ps[T == 0], bins=bins, alpha=0.6, color="#e76f51", label="online agent", density=True)
+    ax1.set_title("Before matching"); ax1.set_xlabel("propensity score"); ax1.legend(fontsize=8)
+    pt = ps[matched["treated_idx"].to_numpy()]
+    pc = ps[matched["control_idx"].to_numpy()]
+    ax2.hist(pt, bins=bins, alpha=0.6, color="#2a9d8f", label="direct (matched)", density=True)
+    ax2.hist(pc, bins=bins, alpha=0.6, color="#e76f51", label="matched controls", density=True)
+    ax2.set_title("After matching"); ax2.set_xlabel("propensity score"); ax2.legend(fontsize=8)
+    fig.suptitle("Propensity overlap", y=1.02)
+    fig.tight_layout()
+    return fig
+
+
+def fig_pol_refutation(refutation: "pd.DataFrame") -> plt.Figure:
+    """pol_04: DoWhy estimate vs each refuter's new effect (the placebo should be about 0)."""
+    set_style()
+    d = refutation.copy()
+    est = d.loc[d["refuter"] == "estimate", "new_effect"]
+    est_val = float(est.iloc[0]) if len(est) else d["new_effect"].dropna().iloc[0] if d["new_effect"].notna().any() else 0.0
+    d = d[d["refuter"] != "estimate"]
+    fig, ax = plt.subplots(figsize=(9, 5))
+    ax.axhline(est_val * 100, color="#2a9d8f", ls="-", label="estimate")
+    ax.axhline(0, color="#999", ls=":")
+    ax.bar(d["refuter"], d["new_effect"] * 100, color="#8d99ae")
+    ax.set_ylabel("Effect (percentage points)")
+    ax.set_title("Refutation: estimate vs refuters (placebo ≈ 0)")
+    ax.tick_params(axis="x", rotation=20, labelsize=8); ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def fig_pol_power_curves(power_sim, baseline, rel_effects, design_effect, alpha, power) -> plt.Figure:
+    """pol_05: analytic power vs n per arm for each relative effect, with simulated points (plain/adjusted)."""
+    from statsmodels.stats.power import NormalIndPower
+    from statsmodels.stats.proportion import proportion_effectsize
+    set_style()
+    fig, ax = plt.subplots(figsize=(10, 6))
+    ns = np.arange(50, 3200, 50)
+    for rel in rel_effects:
+        h = abs(proportion_effectsize(baseline, baseline * (1 - rel)))
+        pw = NormalIndPower().power(h, nobs1=ns, alpha=alpha, ratio=1.0, alternative="two-sided")
+        ax.plot(ns, pw, label=f"analytic, rel {rel:.0%}")
+    ax.scatter(power_sim["n_per_arm"], power_sim["power_plain"], color="#e76f51",
+               zorder=3, label=f"sim plain (rel {design_effect:.0%})")
+    ax.scatter(power_sim["n_per_arm"], power_sim["power_adjusted"], color="#2a9d8f",
+               marker="^", zorder=3, label=f"sim adjusted (rel {design_effect:.0%})")
+    ax.axhline(power, color="#999", ls="--", label=f"{power:.0%} power")
+    ax.set_xlabel("n per arm"); ax.set_ylabel("power")
+    ax.set_title("Reconfirmation power curves"); ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def fig_pol_test_durations(plan: "pd.DataFrame") -> plt.Figure:
+    """pol_06: weeks needed per test and relative effect, 184-room vs 100-room resort."""
+    set_style()
+    d = plan.copy()
+    d["label"] = d["test"] + " " + (d["relative_effect"] * 100).round().astype(int).astype(str) + "%"
+    x = np.arange(len(d)); w = 0.4
+    fig, ax = plt.subplots(figsize=(max(9, 0.6 * len(d)), 5))
+    ax.bar(x - w / 2, d["weeks_184"], w, label="184 rooms", color="#2a9d8f")
+    ax.bar(x + w / 2, d["weeks_100"], w, label="100 rooms", color="#e76f51")
+    ax.set_yscale("log")
+    ax.set_xticks(x); ax.set_xticklabels(d["label"], rotation=45, ha="right", fontsize=7)
+    ax.set_ylabel("weeks (log scale)"); ax.set_title("Test duration by scenario")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def fig_pol_peeking(peeking: "pd.DataFrame") -> plt.Figure:
+    """pol_07: false-positive rate vs number of looks, with the 5% line."""
+    set_style()
+    fig, ax = plt.subplots(figsize=(8, 5))
+    ax.plot(peeking["looks"], peeking["false_positive_rate"], "o-", color="#e76f51")
+    ax.axhline(0.05, color="#999", ls="--", label="5%")
+    ax.set_xlabel("number of looks"); ax.set_ylabel("false-positive rate")
+    ax.yaxis.set_major_formatter(mticker.PercentFormatter(1.0))
+    ax.set_title("Peeking inflates false positives"); ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def fig_pol_simulated_experiment(sim_exp: "pd.DataFrame") -> plt.Figure:
+    """pol_08: the simulated reconfirmation trial — control vs treatment rates, effect with CI, both analyses."""
+    set_style()
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
+    row = sim_exp.iloc[0]
+    ax1.bar(["control", "treatment"], [row["control_rate"], row["treatment_rate"]],
+            color=["#8d99ae", "#2a9d8f"])
+    ax1.set_ylabel("cancellation rate"); ax1.set_title("Simulated arms")
+    ax1.yaxis.set_major_formatter(mticker.PercentFormatter(1.0))
+    y = np.arange(len(sim_exp))
+    est = sim_exp["effect"].to_numpy() * 100
+    err = np.vstack([(sim_exp["effect"] - sim_exp["lo"]).to_numpy() * 100,
+                     (sim_exp["hi"] - sim_exp["effect"]).to_numpy() * 100])
+    ax2.errorbar(est, y, xerr=err, fmt="o", color="#2a9d8f", capsize=4)
+    ax2.axvline(0, color="#999", ls=":")
+    ax2.set_yticks(y); ax2.set_yticklabels(sim_exp["analysis"])
+    ax2.set_xlabel("estimated effect (pts)"); ax2.set_title("Effect with 95% CI")
+    fig.tight_layout()
+    return fig
+
+
+def fig_pol_deposit_evidence(deposit_check: "pd.DataFrame") -> plt.Figure:
+    """pol_09: Refundable and Non-Refund vs No-Deposit, raw vs matched, labelled not-decision-grade/artifact."""
+    set_style()
+    d = deposit_check.copy()
+    fig, ax = plt.subplots(figsize=(9, 5))
+    y = np.arange(len(d))
+    if "matched_att" in d.columns:
+        est = d["matched_att"].to_numpy() * 100
+        lo = (d["matched_att"] - d.get("lo", d["matched_att"])).to_numpy() * 100
+        hi = (d.get("hi", d["matched_att"]) - d["matched_att"]).to_numpy() * 100
+        ax.errorbar(est, y, xerr=np.vstack([np.nan_to_num(lo), np.nan_to_num(hi)]),
+                    fmt="o", color="#2a9d8f", capsize=4, label="matched ATT")
+    if "raw_diff" in d.columns:
+        ax.scatter(d["raw_diff"] * 100, y, color="#e76f51", marker="x", label="raw diff")
+    ax.axvline(0, color="#999", ls=":")
+    labels = [f"{r['comparison']} (n_tr={int(r['n_treated'])}, "
+              f"{'decision-grade' if r['decision_grade'] else 'NOT decision-grade'})"
+              for _, r in d.iterrows()]
+    ax.set_yticks(y); ax.set_yticklabels(labels, fontsize=8)
+    ax.set_xlabel("effect on cancellation (pts)")
+    ax.set_title("Deposit checks: matching cannot repair the Non-Refund artifact")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def make_policy_figures(effects, balance, ps, T, matched, refutation, power_sim, plan,
+                        peeking, sim_exp, deposit_check, design_effect, baseline) -> list[Path]:
+    """Generate all nine policy figures and return their paths."""
+    cfg = load_config()["experiments"]
+    rel_effects = cfg["tests"]["reconfirmation"]["relative_effects"]
+    paths = []
+    paths.append(savefig(fig_pol_channel_effects(effects), "pol_01_channel_effects"))
+    paths.append(savefig(fig_pol_balance(balance), "pol_02_balance"))
+    paths.append(savefig(fig_pol_propensity_overlap(ps, T, matched), "pol_03_propensity_overlap"))
+    paths.append(savefig(fig_pol_refutation(refutation), "pol_04_refutation"))
+    paths.append(savefig(fig_pol_power_curves(power_sim, baseline, rel_effects, design_effect,
+                                              cfg["alpha"], cfg["power"]), "pol_05_power_curves"))
+    paths.append(savefig(fig_pol_test_durations(plan), "pol_06_test_durations"))
+    paths.append(savefig(fig_pol_peeking(peeking), "pol_07_peeking"))
+    paths.append(savefig(fig_pol_simulated_experiment(sim_exp), "pol_08_simulated_experiment"))
+    paths.append(savefig(fig_pol_deposit_evidence(deposit_check), "pol_09_deposit_evidence"))
+    return paths
