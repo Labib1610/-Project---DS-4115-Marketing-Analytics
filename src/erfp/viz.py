@@ -1681,25 +1681,37 @@ def fig_pr_break_even(break_even: "pd.DataFrame", resort_lo: float, resort_hi: f
 
 
 def fig_pr_discount_scenarios(scenarios: "pd.DataFrame", hotel: str = "Resort Hotel") -> plt.Figure:
-    """pr_05: heatmap of profit change (%) by discount x elasticity scenario, one panel per season."""
+    """pr_05: heatmap of profit change (%) by discount x elasticity scenario, one panel per season.
+    Rows are ordered by elasticity value and labelled with that value; the y-axis is shared so the
+    labels appear once (no overlap)."""
     set_style()
     d = scenarios[scenarios["hotel"] == hotel]
     seasons = list(d["season"].unique())
-    fig, axes = plt.subplots(1, len(seasons), figsize=(5 * len(seasons), 4.5), squeeze=False)
-    for ax, s in zip(axes[0], seasons):
+    # order rows by elasticity (least negative at top, most elastic at the bottom)
+    lab_e = d.drop_duplicates("elasticity_label").set_index("elasticity_label")["elasticity"]
+    order = lab_e.sort_values(ascending=False).index.tolist()
+    fig, axes = plt.subplots(1, len(seasons), squeeze=False, sharey=True,
+                             figsize=(4.6 * len(seasons), 0.5 * len(order) + 2.2))
+    for k, (ax, s) in enumerate(zip(axes[0], seasons)):
         g = d[d["season"] == s]
         piv = g.pivot_table(index="elasticity_label", columns="discount",
-                            values="profit_change_pct")
+                            values="profit_change_pct").reindex(order)
         cap = g.pivot_table(index="elasticity_label", columns="discount",
-                            values="at_capacity", aggfunc="max")
-        sns.heatmap(piv * 100, annot=True, fmt=".0f", cmap="RdYlGn", center=0, ax=ax,
-                    cbar=False, annot_kws={"fontsize": 7})
+                            values="at_capacity", aggfunc="max").reindex(order)
+        sns.heatmap(piv * 100, annot=True, fmt=".0f", cmap="RdYlGn", center=0, ax=ax, cbar=False,
+                    annot_kws={"fontsize": 7}, yticklabels=(order if k == 0 else False))
         for i in range(cap.shape[0]):               # mark cells pinned at capacity
             for j in range(cap.shape[1]):
                 if bool(cap.iloc[i, j]):
                     ax.add_patch(plt.Rectangle((j, i), 1, 1, fill=False, edgecolor="#264653", lw=2))
-        ax.set_title(f"{hotel} — {s}"); ax.set_xlabel("discount"); ax.set_ylabel("elasticity")
-    fig.suptitle("Profit change (%) by discount x elasticity (boxed = capacity cap)", y=1.03)
+        ax.set_title(f"{hotel.replace(' Hotel', '')} — {s}", fontsize=10)
+        ax.set_xlabel("discount")
+        ax.set_xticklabels([f"{int(float(c) * 100)}%" for c in piv.columns])
+        ax.set_ylabel("elasticity scenario" if k == 0 else "")
+        if k == 0:
+            ax.tick_params(axis="y", labelsize=7, rotation=0)
+    fig.suptitle(f"{hotel.replace(' Hotel', '')} profit change (%) by discount x elasticity "
+                 "(boxed = capacity cap)", y=1.02)
     fig.tight_layout()
     return fig
 
