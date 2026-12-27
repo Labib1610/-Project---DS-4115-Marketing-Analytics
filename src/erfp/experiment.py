@@ -46,9 +46,11 @@ def population_stats(df, predictions, seasonal, test_cfg, exp_cfg) -> dict:
 # Sample sizes and duration
 # ---------------------------------------------------------------------------
 
-def sample_size_two_proportions(p1: float, rel_effect: float, alpha: float, power: float) -> int:
-    """Return n per arm for a two-sided two-proportion test (NormalIndPower, Cohen's h)."""
-    p2 = p1 * (1 - rel_effect)
+def sample_size_two_proportions(p1: float, rel_effect: float, alpha: float, power: float,
+                                direction: str = "decrease") -> int:
+    """Return n per arm for a two-sided two-proportion test (NormalIndPower, Cohen's h). The target
+    rate is p1*(1+rel_effect) for an increase (e.g. a conversion lift) or p1*(1-rel_effect)."""
+    p2 = p1 * (1 + rel_effect) if direction == "increase" else p1 * (1 - rel_effect)
     h = abs(proportion_effectsize(p1, p2))
     n = NormalIndPower().solve_power(effect_size=h, alpha=alpha, power=power,
                                      ratio=1.0, alternative="two-sided")
@@ -81,11 +83,12 @@ def test_plan(stats: dict, exp_cfg: dict, resale_share: float,
     frame = stats["frame"]
     rows = []
     for name, t in exp_cfg["tests"].items():
+        direction = t.get("direction", "decrease")
         for rel in t["relative_effects"]:
             if name == "direct_perk":
                 baseline = t["baseline_conversion"]
                 weekly_volume = t["visitors_per_week"]
-                n = sample_size_two_proportions(baseline, rel, alpha, power)
+                n = sample_size_two_proportions(baseline, rel, alpha, power, direction)
                 extra_per_week = weekly_volume * baseline * rel
                 money = extra_per_week * channel_diff
                 pop_desc = "all website visitors"
@@ -94,14 +97,16 @@ def test_plan(stats: dict, exp_cfg: dict, resale_share: float,
                 sub = frame[frame["risk_band"].isin(bands)]
                 baseline = float(sub["is_canceled"].mean())
                 weekly_volume = len(sub) / weeks
-                n = sample_size_two_proportions(baseline, rel, alpha, power)
+                n = sample_size_two_proportions(baseline, rel, alpha, power, direction)
                 money = weekly_volume * baseline * rel * (1 - resale_share) * mean_value
                 pop_desc = f"risk band {'+'.join(bands)}"
+            target = baseline * (1 + rel) if direction == "increase" else baseline * (1 - rel)
             rows.append({
                 "test": name, "unit": t["unit"], "population": pop_desc,
                 "primary": t["primary"], "guardrail": t["guardrail"],
+                "direction": direction,
                 "baseline": round(baseline, 4), "relative_effect": rel,
-                "target_rate": round(baseline * (1 - rel), 4),
+                "target_rate": round(target, 4),
                 "n_per_arm": n,
                 "weeks_184": round(duration_weeks(n, weekly_volume), 1),
                 "weeks_100": round(duration_weeks(n, weekly_volume * typical / rooms), 1),

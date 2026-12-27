@@ -147,6 +147,23 @@ def test_duration_weeks():
     assert abs(duration_weeks(738, 122) - 12.1) <= 0.1
 
 
+def test_direction_increase_targets(cfg):
+    """direct_perk (increase) targets baseline*(1+effect) = 0.022/0.024/0.026; others decrease."""
+    from erfp.config import read_parquet, out_dir
+    from erfp.experiment import population_stats, test_plan
+    paths = [out_dir("processed") / f for f in
+             ("bookings_clean.parquet", "predictions.parquet", "predictions_seasonal.parquet")]
+    if not all(p.exists() for p in paths):
+        pytest.skip("inputs missing")
+    df, pred, seas = (read_parquet(p) for p in paths)
+    stats = population_stats(df, pred, seas, cfg["splits"], cfg["experiments"])
+    plan = test_plan(stats, cfg["experiments"], cfg["causal"]["value"]["resale_share"], 10.0)
+    dp = plan[plan["test"] == "direct_perk"].sort_values("relative_effect")
+    assert (dp["direction"] == "increase").all()
+    assert list(dp["target_rate"]) == [0.022, 0.024, 0.026]
+    assert (plan[plan["test"] == "reconfirmation"]["direction"] == "decrease").all()
+
+
 # ---------------------------------------------------------------------------
 # 10 & 11. Power and peeking simulations
 # ---------------------------------------------------------------------------

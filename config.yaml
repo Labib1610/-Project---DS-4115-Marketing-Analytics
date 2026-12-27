@@ -344,6 +344,7 @@ experiments:
       unit: booking
       population: {risk_band: [medium, high]}
       primary: is_canceled
+      direction: decrease            # the policy aims to lower cancellation
       guardrail: "complaints or opt-outs per 1,000 messages (track, no power target)"
       relative_effects: [0.05, 0.10, 0.15]
       design_effect: 0.10          # effect used for the main design and the simulated experiment
@@ -351,6 +352,7 @@ experiments:
       unit: booking
       population: {risk_band: [high]}
       primary: is_canceled
+      direction: decrease            # the policy aims to lower cancellation
       guardrail: "booking completion rate (non-inferiority margin 3 points, ASSUMED baseline 0.95)"
       guardrail_baseline: 0.95
       guardrail_margin: 0.03
@@ -360,6 +362,7 @@ experiments:
       unit: website visitor
       population: all
       primary: direct booking conversion
+      direction: increase            # the perk aims to raise direct conversion
       guardrail: "average booking value (must not fall)"
       baseline_conversion: 0.02      # ASSUMED (not in the data)
       visitors_per_week: 2000        # ASSUMED for a 184-room resort; scaled for 100 rooms
