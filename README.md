@@ -20,8 +20,8 @@ The motivating case is Bangladesh's seasonal beach resorts, such as those in Cox
 | Segmentation and package rules | `python -m erfp segment` | Guest segments (RFM, K-Means), add-on packages (Apriori, FP-Growth) | done |
 | Cancellation model | `python -m erfp model` | Calibrated risk scores, reasons, risk bands with actions, leakage audit, money comparison, lite model | done |
 | Demand forecast | `python -m erfp forecast` | Rooms on the books by lead time, booking curves, pickup and time-series forecasts, monthly cancellation-rate forecast, seasonal recalibration, weekly demand and 13-week forward forecast | done |
-| Policy tests | — | A/B test design; causal deposit study | next |
-| Price elasticity | — | Elasticity by season and segment | planned |
+| Policy tests | `python -m erfp policy` | Causal channel study (direct vs online agent), deposit evidence check, A/B test plan with power and durations, simulations (risk-score adjustment, peeking) | done |
+| Price elasticity | — | Elasticity by season and segment | next |
 | Channel plan | — | Overbooking and channel plan (PuLP) | planned |
 | Dashboard and app | — | Tableau Public story; Streamlit "upload your bookings" app | planned |
 
@@ -40,6 +40,8 @@ The motivating case is Bangladesh's seasonal beach resorts, such as those in Cox
 | Decision analysis: money value of predictions, sensitivity, bootstrap | `model` · `decision.py` |
 | Hotel demand forecasting: on-the-books, booking curves, pickup methods, pickup regression | `forecast` · `forecast.py` |
 | Time-series forecasting (seasonal naive, Holt-Winters, SARIMAX with Fourier terms, Prophet) and rolling-origin evaluation | `forecast` · `forecast.py` |
+| A/B test design: power analysis, sample size, duration, guardrails, simulation, peeking | `policy` · `experiment.py` |
+| Causal inference: propensity matching, weighting, doubly robust estimation, DoWhy refutation, E-value | `policy` · `causal.py` |
 
 ## Headline results so far
 
@@ -78,6 +80,19 @@ All numbers come from `outputs/summary.md`.
   - It roughly halves the resort's error in expected cancelled rooms per night (21.3 → 10.6, bias −21 → −7).
   - It makes the city worse (13.4 → 21.8), because the city model was already calibrated.
 
+**Policy tests**
+- **Booking direct lowers cancellations.** Direct bookings cancel 20.7 points less than online-agent bookings before adjustment.
+  - After matching on lead time, season, stay length, party, rate and guest history, the estimated channel effect is **8.7 points** (95% CI 7.8–9.7). Resort: 7.2, City: 10.4.
+  - Placebo and refutation checks pass. An unmeasured factor would need a risk ratio of about 2.6 with both channel and cancellation to explain the effect away.
+- **Value of a direct booking:** moving one booking from an online agent to direct is worth about **€98**, 21% of an average booking (saved commission plus fewer cancellations). That is the most a direct-booking perk can cost.
+- **Deposits can't be judged from this data.** Only 107 "Refundable" bookings remain after removing duplicates, and "Non Refund" is a recording artifact. The deposit question needs a field experiment.
+- **A/B test plan** for the resort (184 rooms):
+  - Reconfirmation messages to medium- and high-risk bookings: 738 bookings per arm to detect a 10% drop, about 11 weeks.
+  - Advance requests for high-risk bookings: limited by the booking-completion guardrail, about 12 weeks.
+  - Direct-booking perk: needs about 21,000 website visitors per arm, using assumed traffic.
+  - Using the cancellation risk score as a covariate raises power from 0.80 to 0.84 at the same sample size.
+  - Checking results 30 times instead of once raises false alarms from 5% to 29%, so test length is fixed in advance.
+
 Data notes:
 - `deposit_type = Non Refund` cancels 99%. This is a recording artifact in the source data, not an effect of deposits: 93% of these rows are duplicates and most are group bookings.
 - The money values are in EUR, the dataset's currency.
@@ -103,16 +118,18 @@ Data notes:
 │   ├── model.py           # cancellation models: tuning, calibration, leakage audit, explanations
 │   ├── decision.py        # money value of acting on predictions: thresholds, sensitivity, bootstrap
 │   ├── forecast.py        # on-the-books, booking curves, pickup and time-series forecasts, cancel-rate forecast, recalibration
+│   ├── causal.py          # propensity scores, matching, weighting, balance, refutation, sensitivity
+│   ├── experiment.py      # A/B test design: power, duration, simulation, peeking, analysis
 │   ├── viz.py             # plot style and figures
 │   ├── pipeline.py        # stages and the summary report
 │   └── __main__.py        # `python -m erfp <stage>`
-├── notebooks/             # 01 data & KPIs · 02 segments & packages · 03 cancellation model · 04 demand forecast
-├── tests/                 # pytest checks (prepare, segment, model, forecast)
+├── notebooks/             # 01 data & KPIs · 02 segments & packages · 03 cancellation model · 04 demand forecast · 05 policy tests
+├── tests/                 # pytest checks (prepare, segment, model, forecast, policy)
 ├── data/raw/              # raw CSV (git-ignored) + MANIFEST.json
 ├── data/processed/        # parquet files (git-ignored, re-created by the pipeline)
 ├── outputs/
 │   ├── tables/            # CSV tables (one set per stage)
-│   ├── figures/           # PNG figures: eda_*, sheets_*, seg_*, rules_*, model_*, fc_*
+│   ├── figures/           # PNG figures: eda_*, sheets_*, seg_*, rules_*, model_*, fc_*, pol_*
 │   ├── sheets/            # CSVs for Google Sheets
 │   ├── models/            # trained models (.joblib git-ignored; _meta.json kept)
 │   ├── templates/         # booking_log_template.csv for hotels without booking software
@@ -139,12 +156,13 @@ python -m erfp prepare             # download → clean → occupancy → KPIs �
 python -m erfp segment             # segments and package rules
 python -m erfp model               # cancellation models, leakage audit, money view, lite model
 python -m erfp forecast            # on-the-books, demand and cancellation-rate forecasts
+python -m erfp policy              # causal channel study, deposit check, A/B test plan and simulations
 pytest                             # all checks
 ```
 
 Options:
 - `--no-figures` skips the plots.
-- `--quick` (model, forecast) does a fast pilot run on reduced settings and writes separate `_quick` files.
+- `--quick` (model, forecast, policy) does a fast pilot run on reduced settings and writes separate `_quick` files.
 
 To run a stage and keep a log of its live progress:
 
@@ -152,7 +170,7 @@ To run a stage and keep a log of its live progress:
 set -o pipefail && mkdir -p outputs/logs && PYTHONUNBUFFERED=1 python -m erfp forecast 2>&1 | tee "outputs/logs/forecast_$(date +%Y%m%d_%H%M).log"
 ```
 
-All four stages take about 3–5 minutes on a laptop.
+All five stages take about 5–7 minutes on a laptop.
 
 ## Booking-log template
 

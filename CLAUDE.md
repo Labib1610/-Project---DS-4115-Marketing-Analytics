@@ -65,19 +65,22 @@ This is the only instruction file for this repository. Part A holds the standing
 │   ├── forecast.py      # on-the-books, booking curves, pickup and time-series forecasts, cancel-rate forecast, recalibration
 │   ├── causal.py        # observational effects: propensity scores, matching, weighting, balance, refutation, sensitivity
 │   ├── experiment.py    # A/B test design: power, duration, simulation, peeking, analysis
+│   ├── pricing.py       # price response: demand panels, fixed-effects elasticities, robustness, break-even, discount scenarios
 │   └── pipeline.py
 ├── notebooks/
 │   ├── 01_data_kpis_eda.ipynb
 │   ├── 02_segments_and_packages.ipynb
 │   ├── 03_cancellation_model.ipynb
 │   ├── 04_demand_forecast.ipynb
-│   └── 05_policy_tests.ipynb
+│   ├── 05_policy_tests.ipynb
+│   └── 06_pricing.ipynb
 ├── tests/
 │   ├── test_prepare.py
 │   ├── test_segment.py
 │   ├── test_model.py
 │   ├── test_forecast.py
-│   └── test_policy.py
+│   ├── test_policy.py
+│   └── test_pricing.py
 ├── data/
 │   ├── raw/             hotel_bookings.csv (ignored), MANIFEST.json, .gitkeep
 │   └── processed/       bookings_clean.parquet, occupancy_nightly.parquet, segments.parquet, predictions.parquet,
@@ -90,7 +93,8 @@ This is the only instruction file for this repository. Part A holds the standing
 │   │                    model:   model_* tables (see the model stage)
 │   │                    forecast: fc_* tables (see the forecast stage)
 │   │                    policy:  pol_* tables (see the policy stage)
-│   ├── figures/         eda_01…eda_13, sheets_*, seg_01…seg_06, rules_01…rules_03, model_01…model_12, fc_01…fc_08, pol_01…pol_09 (.png)
+│   │                    pricing: pr_* tables (see the pricing stage)
+│   ├── figures/         eda_01…eda_13, sheets_*, seg_01…seg_06, rules_01…rules_03, model_01…model_12, fc_01…fc_08, pol_01…pol_09, pr_01…pr_08 (.png)
 │   ├── sheets/          kpi_monthly.csv, occupancy_monthly.csv, channel_assumptions.csv,
 │   │                    capacity.csv, kpi_check.csv
 │   ├── templates/       booking_log_template.csv (for hotels without booking software)
@@ -110,6 +114,7 @@ python -m erfp segment [--no-figures]
 python -m erfp model [--no-figures] [--quick]
 python -m erfp forecast [--no-figures] [--quick]
 python -m erfp policy [--no-figures] [--quick]
+python -m erfp pricing [--no-figures] [--quick]
 pytest
 jupyter nbconvert --to notebook --execute --inplace notebooks/<notebook>.ipynb
 ```
@@ -128,6 +133,7 @@ set -o pipefail && mkdir -p outputs/logs && PYTHONUNBUFFERED=1 python -m erfp <s
 - `segment` (guest segmentation and package rules): done — k = 5 (mean seed ARI 0.998); five behaviour-based segments (early-planning long stays, weekday short stays, weekend breaks, last-minute direct & corporate, family holidays); 3 packages (one per upsell item: half board, parking, high requests); Apriori = FP-Growth; `segments.parquet` 119,208 rows; Resort-only profiles and revenue shares (sum to 1). Season bug fixed (YAML `off` quoted; config rejects boolean keys). Do not change its outputs unless Part B asks.
 - `model` (cancellation model): done — honest test AUC rate table 0.683 / logreg 0.835 / random forest 0.837 / LightGBM 0.843. Leakage audit: random split +0.054 vs honest and +0.050 vs honest_dedup (main leak is time, not duplicates; duplicates also lift the honest score, 0.844 vs 0.795); with country +0.041; target leak 1.00. Money view (assumed recovery 0.30, friction 0.15): AUC ranking did not predict money ranking — LightGBM's significantly higher AUC earned no more than logreg (+€16.7k for logreg, CI includes 0); logreg vs random forest differ by €34.6k at near-equal AUC. Final model = random forest (clear validation winner, 87% of resamples); the ranking flipped on test because the winter validation window does not represent summer. Resort risk bands low/medium/high cancel 17% / 54% / 73%. Lite model (rate_index, currency-free; advance_paid excluded) calibrated AUC 0.698, keeps 82% of the full model's value. Resort summer under-prediction (27.5% predicted vs 35.1% actual) is a known gap for the forecast stage. `predictions.parquet` 119,208 rows; 77 tests pass. Do not change its outputs unless Part B asks.
 - `forecast` (demand forecast): done — on-the-books rebuilt per night and lead (otb_0 == final). Booking curves: Resort holds 79% of final rooms 90 days out in peak season vs 31% off-season. Selected method on valid = pickup_regression (8 of 10 hotel × lead cells). Test MAE rooms/night, pickup_regression: Resort 3.7 / 5.5 / 6.1 and City 3.9 / 7.5 / 8.7 at leads 7 / 30 / 90; seasonal_naive Resort 8.0, City 14.1. Time-series models unstable with < 2 years of history (Holt-Winters ≈ 11–13; SARIMAX and Prophet up to 82 / 28; SARIMAX differs across machines). Monthly cancel-rate forecast: last_month is the steady winner on non-test origins (0.036 / 0.041 / 0.038 train / valid / test months, h = 1); model_mean only scored on test (0.049). Recalibration target chosen on non-test origins = last_month (the earlier seasonal_trend choice was test-informed); weight 1: Resort nightly MAE 21.3 → 10.6, bias −21.1 → −7.2; City 13.4 → 21.8 (worse). Forward 13-week forecast uses Prophet, clipped to capacity (per-hotel choice planned for the app). 91 tests pass. Outputs: `otb.parquet`, `predictions_seasonal.parquet`, `fc_weekly_demand.csv`, `fc_forward_forecast.csv`. Do not change its outputs unless Part B asks.
+- `policy` (policy tests): done — channel study (de-duplicated, No Deposit, Direct vs Online TA; 63,285 bookings, 11,764 direct): raw gap −20.7 points; matched ATT −8.7 (CI −9.7 to −7.8), IPW ATT −8.3, AIPW ATE −14.5; Resort −7.2, City −10.4; max |SMD| 0.67 → 0.035; E-value 2.57. Placebos pass (DoWhy with backdoor.linear_regression ≈ 0; own permutation placebo on IPW ATT ≈ 0); DoWhy's placebo breaks with propensity weighting (recorded). Channel value: moving one booking to direct is worth ≈ €98 (21% of booking value; commission 0.18, resale share 0.30 assumed). Deposits: Refundable only 107 after de-duplication (not decision-grade); Non Refund is a recording artifact (1,037 of 14,586 left after de-duplication), never decision-grade → deposit effect needs a field experiment. Test plan (resort, 184 rooms): reconfirmation 738 per arm at 10% (≈ 11 weeks); advance request guardrail-bound (653 per arm, ≈ 12 weeks); direct perk 21,067 visitors per arm at +20% (≈ 21 weeks, assumed traffic). Risk-score adjustment: power 0.80 → 0.84 at n = 738. Peeking: 1 / 10 / 30 looks → 5% / 20% / 29% false positives. 106 tests pass. Do not change its outputs unless Part B asks.
 
 ## Data facts (verified on the raw file)
 
@@ -149,360 +155,293 @@ set -o pipefail && mkdir -p outputs/logs && PYTHONUNBUFFERED=1 python -m erfp <s
 
 
 
-# Part B — Current task: policy tests (stage `policy`)
 
-Follow Rule 15: build, test, run the **pilot only**, commit, then hand over the full-run command. When finished, reply with the report in B12.
+# Part B — Current task: price response (stage `pricing`)
+
+Follow Rule 15: build, test, run the **pilot only**, commit, then hand over the full-run command. When finished, reply with the report in B11.
+
+## B0. Small carry-over fixes to the `policy` stage (do these first, one commit)
+
+1. Summary wording: "About -12 of the 21-point raw gap…" → "About 12 of the 21-point raw gap…". Never print a minus sign in front of a size of gap.
+2. Explain the DoWhy estimate next to the matched result, in one sentence: "DoWhy's linear-regression estimate (−11.4 points) averages over all bookings, so it sits between the effect for direct bookers (ATT, −8.7) and for everyone (ATE, −14.5)."
+3. Seed DoWhy's refuters (`random_seed=project.seed` where the refuter accepts it), so refutation results are identical on every run.
 
 ## B1. Goal
 
-Before a resort changes a policy, it should know two things: **does the policy actually work, and how would we prove it?** This stage answers both with the Week 8–9 techniques (A/B testing and causal inference).
+A resort manager's most common question is **"should we discount to fill rooms?"** This stage answers it with the Week 10 techniques (pricing analytics and elasticity regression). The answer must be honest about what hotel data can and cannot show.
 
-1. **Causal channel study (observational).** Do bookings made **directly** cancel less than bookings made through an **online travel agent**, once we account for *who* books direct? This is a lever a hotel controls through direct-booking perks. Methods:
-   - propensity scores, nearest-neighbour matching, inverse-probability weighting and doubly robust (AIPW) estimation
-   - covariate balance checks
-   - DoWhy refutation tests
-   - an E-value sensitivity analysis
-   - Convert the effect into money: the largest perk a hotel can afford to move one booking from an agent to direct.
-2. **What the data cannot tell us about deposits.** Once the "Non Refund" artifact is removed, only 162 "Refundable" bookings remain, 130 of them group bookings at the resort. Show this honestly:
-   - run the same matching on Refundable vs No Deposit, with a wide CI, labelled not decision-grade
-   - show that matching cannot repair the Non Refund recording artifact
-   - conclude that **the deposit question needs a field experiment**, then design it.
-3. **A/B test plan** for three policies a Cox's Bazar resort could trial: reconfirmation messages, advance requests and a direct-booking perk. For each:
-   - unit, population, primary and guardrail metrics
-   - baseline taken from our data
-   - minimum detectable effect and sample size per arm
-   - duration in weeks for our resort (184 rooms) and for a typical 100-room resort
-   - money per week if the effect is real
-4. **Simulation evidence for the design:**
-   - power curves confirmed by simulation
-   - how much the **cancellation risk score makes experiments cheaper** when used as a covariate (regression adjustment)
-   - why **peeking** at results every day inflates false positives
+1. **Why naive elasticity is wrong.** Hotels raise prices when demand is high, so a naive regression of room-nights on price finds a *positive* slope. Show this, then show that seasonal fixed effects do not fix it.
+2. **Within-week relative-price elasticity.** Compare room types in the **same hotel and the same week** (two-way fixed effects: hotel × week and hotel × room type), by hotel and season.
+   - This measures how bookings shift between room types when one type is priced higher relative to the others.
+   - That substitution response is an **upper bound** on how much extra demand a hotel-wide discount could create, since guests can switch room types more easily than they switch hotels.
+3. **Robustness:**
+   - sensitivity to the minimum cell size
+   - a placebo test with next week's price
+   - the market-segment panel, which still reflects prices following demand
+   - Report failures plainly.
+4. **Price and cancellation.** Do guests who paid more than the going rate for the same stay cancel more?
+5. **Decision rule that does not need a precise elasticity:**
+   - the **break-even elasticity** a discount must beat to raise profit, given a cost per occupied room-night
+   - the **capacity slack** per hotel and season
+   - discount scenarios
+   - **value-add packages vs price cuts**
+   - Output a pricing rule per hotel × season.
 
 ## B2. Setup
 
 1. Append to `requirements.txt`, then install:
 
    ```
-   # ---- policy tests ----
-   dowhy>=0.12
+   # ---- pricing ----
+   pyfixest>=0.30
    ```
-
-   `statsmodels` is already installed. If `dowhy` cannot be imported, the stage still runs: skip the refuters, log a warning and record it in "Deviations and notes".
 
 2. Append this block to `config.yaml` exactly. Quote any string YAML could read as a boolean.
 
    ```yaml
-   causal:
-     sample:                          # applied to every causal analysis
-       exclude_duplicates: true       # duplicated rows would shrink CIs artificially
-     channel_study:
-       deposit_types: ["No Deposit"]  # keep the Non Refund artifact out
-       treatment: {column: market_segment, value: "Direct"}
-       control:   {column: market_segment, value: "Online TA"}
-       outcome: is_canceled
-       covariates_numeric: [lead_time, total_nights, weekend_share, adr, adults, children, babies,
-                            is_repeated_guest, previous_cancellations, previous_bookings_not_canceled]
-       log_transform: [lead_time, total_nights, adr]
-       covariates_categorical: [hotel, arrival_month, arrival_date_year, meal, reserved_room_type, customer_type]
-       # Left out on purpose: they can be caused by the channel (mediators) or recorded after booking.
-       excluded_on_purpose: [total_of_special_requests, required_car_parking_spaces, booking_changes,
-                             days_in_waiting_list, assigned_room_type, agent, company, country,
-                             distribution_channel, deposit_type]
-       propensity_model: {C: 1.0, max_iter: 3000}
-       caliper_sd: 0.2                # caliper on the logit of the propensity score, in SDs
-       trim: [0.01, 0.99]             # propensity clipping for weighting estimators
-       smd_threshold: 0.1             # balance target after matching
-       bootstrap: 500
+   pricing:
+     sample:
+       exclude_duplicates: true
+       exclude_deposit_types: ["Non Refund"]   # recording artifact
+       min_adr: 0.01                           # drop complimentary stays
+       min_nights: 1                           # drop day-use rows
+     week:
+       freq: "W-SUN"                           # Monday-Sunday weeks by arrival date
+       season_from: week_start                 # a week's season = season of its Monday (never split a week)
+     quantity: room_nights                     # total_nights summed per cell
+     price: mean_adr                           # mean ADR per cell
+     naive_models:                             # hotel x week panel
+       - {name: pooled,        formula: "lq ~ lp + C(hotel)"}
+       - {name: month_fe,      formula: "lq ~ lp + C(hotel):C(month) + C(year)"}
+       - {name: week_of_year_fe, formula: "lq ~ lp + C(hotel):C(week_of_year) + C(year)"}
+     panel:
+       dimension: reserved_room_type           # main within-week comparison
+       min_cell_bookings: 10                   # a hotel x room type x week cell needs >= 10 bookings
+       fixed_effects: [hotel_week, hotel_dimension]
+       cluster: hotel_week
        by_hotel: true
-       dowhy:
-         estimator: backdoor.propensity_score_weighting
-         refuters: [placebo_treatment_refuter, random_common_cause, data_subset_refuter]
-         simulations: 20
-         subset_fraction: 0.8
-     deposit_check:
-       comparisons:
-         - {name: refundable_vs_none, treatment: "Refundable", control: "No Deposit"}
-         - {name: nonrefund_vs_none,  treatment: "Non Refund", control: "No Deposit"}
-       min_treated_for_decision: 1000   # below this an estimate is reported as "not decision-grade"
-     value:
-       resale_share: 0.30             # ASSUMED share of a cancelled booking's value recovered by resale
-       hotel: "Resort Hotel"          # money view for our resort
-
-   experiments:
-     alpha: 0.05
-     power: 0.80
-     hotel: "Resort Hotel"
-     baseline_period: test            # baselines and volumes from the most recent (test) period
-     typical_resort_rooms: 100        # durations also shown for a typical 100-room resort (volume x 100/184)
-     simulations: 1000
-     adjustment_covariate: p_seasonal # risk score used for regression adjustment (from the forecast stage)
-     peeking: {looks: [1, 5, 10, 30], n_per_arm: 1500, simulations: 1000}
-     tests:
-       reconfirmation:
-         unit: booking
-         population: {risk_band: [medium, high]}
-         primary: is_canceled
-         guardrail: "complaints or opt-outs per 1,000 messages (track, no power target)"
-         relative_effects: [0.05, 0.10, 0.15]
-         design_effect: 0.10          # effect used for the main design and the simulated experiment
-       advance_request:
-         unit: booking
-         population: {risk_band: [high]}
-         primary: is_canceled
-         guardrail: "booking completion rate (non-inferiority margin 3 points, ASSUMED baseline 0.95)"
-         guardrail_baseline: 0.95
-         guardrail_margin: 0.03
-         relative_effects: [0.10, 0.20, 0.30]
-         design_effect: 0.20
-       direct_perk:
-         unit: website visitor
-         population: all
-         primary: direct booking conversion
-         guardrail: "average booking value (must not fall)"
-         baseline_conversion: 0.02      # ASSUMED (not in the data)
-         visitors_per_week: 2000        # ASSUMED for a 184-room resort; scaled for 100 rooms
-         relative_effects: [0.10, 0.20, 0.30]
-         design_effect: 0.20
+       by_season: true                         # lp x season interaction (resort and city separately)
+     robustness:
+       min_cell_grid: [5, 10, 20]
+       placebo_next_week_price: true
+       market_segment_panel: true              # same design with market_segment instead of room type
+     price_cancel:
+       cell: [hotel, week, reserved_room_type] # going rate = mean log ADR within this cell
+       controls: [log_lead_time, total_nights, adults, children]
+       fixed_effects: [cell, market_segment, customer_type]
+       report_price_change: 0.10               # report the effect of paying 10% above the going rate
+     economics:
+       cost_share_of_adr: 0.25                 # ASSUMED variable cost of an occupied room-night (cleaning, utilities, amenities)
+       cost_share_grid: [0.20, 0.25, 0.30]
+       discounts: [0.10, 0.20, 0.30]
+       elasticity_scenarios: [-0.5, -1.0, -1.5, -2.0]   # added to the estimated values and CI bounds
+       capacity_binding_occupancy: 0.90        # median weekly occupancy at or above this = no spare rooms to sell
+       baseline_year: 2016                     # weekly room-nights and ADR for the scenarios
+       package:
+         value_share: 0.10                     # package worth 10% of the room rate to the guest (e.g. half board)
+         cost_share_of_value: 0.40             # ASSUMED: the hotel pays 40% of the package's face value
    ```
 
-## B3. `src/erfp/causal.py` — required public API
+## B3. `src/erfp/pricing.py` — required public API
+
+Use `pyfixest` for all fixed-effects models (`feols`, cluster-robust SEs). Use `statsmodels` OLS with HC1 SEs for the naive models.
 
 ```python
-def causal_sample(df, study_cfg: dict) -> pd.DataFrame
-    """Return the analysis sample: de-duplicated, deposit filter, treatment vs control rows only, with T (0/1) and y."""
+def pricing_sample(df, cfg) -> pd.DataFrame
+    """Return bookings after the sample filters, with week (Monday start), week_of_year, month, year,
+    and the season of the week's Monday."""
 
-def covariate_matrix(sample, study_cfg) -> pd.DataFrame
-    """Return the design matrix: log-transformed numerics plus one-hot categoricals (drop_first)."""
+def demand_panel(sample, keys: list[str], min_cell: int) -> pd.DataFrame
+    """Aggregate to cells: Q = room-nights, P = mean ADR, n = bookings; keep cells with n >= min_cell;
+    add lq = log Q and lp = log P."""
 
-def propensity_scores(X, T, cfg) -> np.ndarray
-    """Return P(T=1 | X) from a standardised logistic regression."""
+def naive_elasticities(panel_hw, models: list[dict]) -> pd.DataFrame
+    """Fit each naive formula on the hotel x week panel; return name, elasticity, SE, CI, n."""
 
-def match_nearest(ps, T, caliper_sd: float) -> pd.DataFrame
-    """1:1 nearest-neighbour matching on logit(ps) with replacement, within the caliper.
-    Return treated index, control index and distance; report unmatched treated units."""
+def panel_elasticity(panel, by_hotel: bool, by_season: bool) -> pd.DataFrame
+    """lq ~ lp | hotel_week + hotel_dimension, clustered by hotel_week; overall, per hotel, and per hotel x season
+    (lp x season). Return scope, elasticity, SE, CI, n cells, n weeks."""
 
-def balance_table(X, T, matched: pd.DataFrame) -> pd.DataFrame
-    """Return the standardised mean difference per covariate before and after matching."""
+def robustness(sample, cfg) -> pd.DataFrame
+    """Resort and City: elasticity for each min_cell in the grid; placebo with next week's own price
+    (lp_next for the same hotel x room type; it should be about 0); the market-segment panel."""
 
-def att_matched(y, matched, n_boot: int, seed: int) -> dict
-    """Return ATT (treated minus matched control rate), bootstrap 95% CI over matched pairs, treated and control rates."""
+def price_cancel_effect(sample, cfg) -> dict
+    """Linear probability model: is_canceled ~ rel_price + controls | FE, clustered by cell, where
+    rel_price = log ADR minus the mean log ADR of the cell. Return the coefficient, SE and the effect
+    in points of paying report_price_change above the going rate. Also return binned means for a figure."""
 
-def att_ipw(y, T, ps, trim) -> dict
-    """Return the ATT with odds weights ps/(1-ps) for controls, plus a bootstrap CI."""
+def break_even_elasticity(discount: float, cost_share: float) -> float
+    """Elasticity at which a discount leaves profit unchanged with constant elasticity:
+    (1-d)^e * ((1-d) - c) = 1 - c  =>  e* = ln((1-c)/((1-d)-c)) / ln(1-d)."""
 
-def ate_aipw(X, y, T, ps, trim) -> dict
-    """Return the doubly robust ATE (outcome models: logistic regression per arm) plus a bootstrap CI."""
+def capacity_slack(occupancy_weekly, capacity, threshold) -> pd.DataFrame
+    """Per hotel x season: median and 90th-percentile weekly occupancy, share of weeks at or above threshold,
+    and whether capacity binds."""
 
-def e_value(rr: float) -> float
-    """Return the E-value for a risk ratio (invert it first if rr < 1)."""
+def discount_scenarios(weekly, capacity, discounts, elasticities, cost_share) -> pd.DataFrame
+    """Per hotel x season x discount x elasticity: room-nights after = min(Q (1-d)^e, capacity room-nights);
+    revenue and profit change vs no discount (profit per room-night = ADR (1-d) - c ADR0)."""
 
-def dowhy_refute(sample, X, cfg) -> pd.DataFrame
-    """Build a DoWhy CausalModel (common causes = covariates), estimate with cfg estimator, run the refuters.
-    Return estimate, refuter name, new effect and p-value where provided."""
+def package_vs_discount(value_share, cost_share_of_value, cost_share, elasticity) -> pd.DataFrame
+    """Same perceived value to the guest, so the same demand response is assumed. Compare profit per baseline
+    room-night: a price cut of value_share vs a package that costs the hotel cost_share_of_value x value_share."""
 
-def channel_value(rates: dict, booking_value: float, commission: float, resale_share: float) -> dict
-    """Return expected net revenue per booking for control and treated, and the difference
-    (= the most a perk can cost per booking moved from the agent to direct)."""
+def pricing_rules(slack, estimates, break_even, cfg) -> pd.DataFrame
+    """One row per hotel x season with a rule and a reason:
+    - capacity binds                              -> "Hold price: no spare rooms; never discount"
+    - estimate not identified (elasticity >= 0)   -> "No evidence a discount fills rooms; use packages; test with an A/B test first"
+    - CI lower bound beyond break-even             -> "A discount up to X% can pay; test it first"
+    - otherwise                                    -> "Do not cut price; sell value-add packages instead"
+    """
 ```
 
 Notes:
-- Expected net revenue per booking = `(1 − cancel) × V × (1 − commission) + cancel × resale_share × V × (1 − commission)`.
-  - Use the matched control rate for the agent booking.
-  - Use `kpi.commission` for the commissions (Online TA 0.18, Direct 0.00).
-  - `V` = mean `revenue` of the treated resort bookings.
-  - Report the result in EUR and as a share of `V`.
-- **ATT vs ATE:** matching and IPW estimate the effect *for the kind of guests who book direct* (ATT). AIPW estimates it for everyone (ATE). They differ because the groups differ; explain this in one plain sentence.
-- **Deposit checks** use the same functions with `deposit_check.comparisons`, restricted to the same covariates. Label any comparison with fewer than `min_treated_for_decision` treated bookings as "not decision-grade". For Non Refund, say plainly that matching on observed covariates cannot remove a recording artifact.
+- **Why the room-type panel is an upper bound:** the elasticity measures switching between room types within the same hotel and week. A hotel-wide discount needs guests to come *instead of not coming at all*, which is a weaker response. Put this argument in the summary.
+- **Do not estimate a panel by the Part 2 guest segments.** Segment membership was defined partly by ADR, so a segment's price and size are linked by construction. A 1-sentence note in the summary explains why.
+- Weekly occupancy for `capacity_slack` comes from the prepare stage's nightly occupancy table, aggregated to weeks. Capacity: 184 / 224.
 
-## B4. `src/erfp/experiment.py` — required public API
+## B4. The `pricing` stage (in `pipeline.py`, registered as `pricing`)
 
-```python
-def population_stats(df, predictions, seasonal, test_cfg, exp_cfg) -> dict
-    """Return weekly volume, baseline rate, mean booking value and adjustment covariate for the test population
-    (resort, baseline period). Weekly volume = population bookings / weeks in the baseline period."""
+`run_pricing(figures=True, quick=False)` stays short, prints progress per Rule 16, and runs these 9 steps:
 
-def sample_size_two_proportions(p1, rel_effect, alpha, power) -> int
-    """Return n per arm for a two-sided two-proportion test (statsmodels NormalIndPower, Cohen's h)."""
+1. **Load and sample:** bookings plus the occupancy table; log the sample size.
+2. **Naive elasticities:** hotel × week panel.
+3. **Room-type panel:** overall, per hotel, and per hotel × season.
+4. **Robustness:** tqdm over the grid.
+5. **Price and cancellation.**
+6. **Economics:** break-even grid (discount × cost share), capacity slack, discount scenarios (baseline year 2016 weekly data; elasticity values = the estimate, its CI bounds and `elasticity_scenarios`), package vs discount.
+7. **Pricing rules** per hotel × season.
+8. **Figures, tables, summary.**
+9. Final line: `STAGE pricing COMPLETE …`.
 
-def sample_size_noninferiority(p, margin, alpha, power) -> int
-    """Return n per arm for a one-sided non-inferiority test on a proportion (guardrails)."""
+### `--quick` pilot (under 60 seconds)
 
-def duration_weeks(n_per_arm, weekly_volume) -> float
-    """Return weeks needed to enrol 2 x n_per_arm units."""
-
-def test_plan(...) -> pd.DataFrame
-    """One row per test x relative effect: unit, population, primary, guardrail, baseline, target rate,
-    n per arm, weeks (184 rooms), weeks (100 rooms), money per week if the effect is real."""
-
-def simulate_power(pool_p, n_per_arm, rel_effect, adjust: bool, sims, seed) -> float
-    """Simulate trials: draw units from pool_p, apply the effect to the treated arm, test with a
-    difference in proportions (adjust=False) or OLS with the risk score as a covariate (adjust=True)."""
-
-def simulate_peeking(pool_p, n_per_arm, looks, sims, seed) -> pd.DataFrame
-    """A/A trials checked at equally spaced looks; return the share declaring significance at any look."""
-
-def analyse_experiment(y, T, covariate=None) -> dict
-    """Return the effect estimate, 95% CI and p-value: difference in proportions, and regression-adjusted
-    if a covariate is given."""
-```
-
-Notes:
-- **Calibrate the simulation pool to reality.** Draw `pool_p` from the population's `p_seasonal` values (forecast stage). Then shift them on the logit scale so their mean equals the population's actual baseline rate (reuse `forecast.recalibrate`). Raw `p_cal` averages about 0.57 in this population, against an actual 0.69, so an unshifted pool would understate power.
-- Money per week if the effect is real = weekly volume × baseline × relative effect × `(1 − resale_share)` × mean booking value, in EUR.
-  - For `direct_perk`: extra direct bookings per week × the channel value difference from B3.
-  - This is a planning figure, not a promise.
-
-## B5. The `policy` stage (in `pipeline.py`, registered as `policy`)
-
-`run_policy(figures=True, quick=False)` stays short, prints progress per Rule 16, and runs these 10 steps:
-
-1. **Load:** clean bookings, `predictions.parquet` and `predictions_seasonal.parquet`. If an input is missing, raise an error naming the stage to run first.
-2. **Channel sample and propensity:** sample size, raw rates, propensity overlap (share of treated with ps > 0.99 or < 0.01).
-3. **Matching and balance:** matched count, SMD table, max |SMD| before and after.
-4. **Effects:** matched ATT, IPW ATT and AIPW ATE, each with a bootstrap CI (tqdm), overall and by hotel. Add the E-value from the matched risk ratio.
-5. **DoWhy:** estimate plus refuters (tqdm over refuters).
-6. **Money view:** channel value per booking moved to direct (resort).
-7. **Deposit checks:** both comparisons, flagged.
-8. **Test plan:** all three tests × relative effects; the guardrail sample size for `advance_request`.
-9. **Simulations:**
-   - power curves for the reconfirmation test, plain vs adjusted, at n = {0.6, 0.7, 0.8, 0.9, 1.0, 1.2} × the analytic n
-   - the peeking A/A study
-   - one simulated reconfirmation experiment at the designed n with the true effect = `design_effect`, analysed both ways
-10. **Figures, tables, summary,** then the final `STAGE policy COMPLETE …` line.
-
-### `--quick` pilot (must finish in under 60 seconds)
-
-- 10,000-row random sample for the channel study
-- 50 bootstrap draws; 3 refuter simulations; 100 power and peeking simulations
-- Figures skipped; outputs written with a `_quick` suffix; no summary section
+- Resort Hotel only; `min_cell_grid: [10]`; no market-segment panel
+- Figures skipped; `_quick` outputs; no summary section
 
 ### Expected results (from a prototype; investigate, don't force, if yours differ a lot)
 
 | Check | Expected |
 | --- | --- |
-| Channel sample (de-duplicated, No Deposit, Direct or Online TA) | 63,285 bookings, 11,764 direct |
-| Raw cancel rates | direct 14.7% vs online agent 35.4% (−20.7 points) |
-| Propensity medians | treated ≈ 0.28, control ≈ 0.12; good overlap |
-| Matching (caliper 0.2 SD) | ≈ 11,748 of 11,764 treated matched |
-| Max \|SMD\| | 0.67 before (lead time) → ≈ 0.03 after |
-| Matched ATT | ≈ −8.7 points (95% CI ≈ −9.7 to −7.8) |
-| IPW ATT | ≈ −7.8 points |
-| AIPW ATE | ≈ −14.5 points (different population: everyone, not direct bookers) |
-| ATT by hotel | Resort ≈ −7.2, City ≈ −10.4 points |
-| E-value | ≈ 2.5 (risk ratio ≈ 0.63) |
-| Refundable vs No Deposit | 162 treated before de-duplication (fewer after), mostly groups; very wide CI; not decision-grade |
-| Resort volume (baseline period) | ≈ 354 bookings per week overall; medium+high bands ≈ 34% → ≈ 122 per week |
-| Reconfirmation baseline (medium+high) | ≈ 0.692 |
-| Reconfirmation n per arm for 5% / 10% / 15% relative | ≈ 2,881 / 738 / 334 → ≈ 47 / 12 / 5 weeks at 184 rooms |
-| Risk-score adjustment | power ≈ 0.78 → ≈ 0.84 at n = 738, i.e. about 10% fewer bookings for 80% power |
-| Peeking (A/A) | 1 look ≈ 4–5%, 10 looks ≈ 20%, 30 looks ≈ 31% false positives |
+| Sample (de-duplicated, no Non Refund, ADR > 0, nights ≥ 1) | ≈ 84,500 bookings |
+| Naive hotel × week elasticity (pooled / month FE / week-of-year FE) | ≈ +0.89 / +1.17 / +1.95, positive: prices follow demand |
+| Room-type panel, Resort (min cell 10) | negative, ≈ −0.5 to −0.65 (SE ≈ 0.16–0.20) |
+| Room-type panel, City | positive (≈ +1.0): prices follow demand within room types too; not identified |
+| Resort by season | all negative, ≈ −0.5 to −0.7 |
+| Resort min-cell sensitivity (5 / 10 / 20) | ≈ −0.46 / −0.64 / −0.97: the estimate is fragile |
+| Placebo, next week's price (Resort) | **not** ≈ 0 in the prototype (≈ −0.37, SE 0.14): leftover room-type trends. Report it as a failed placebo, meaning the estimate is not clean |
+| Market-segment panel | ≈ +0.15, not identified |
+| Price and cancellation | paying 10% above the going rate → ≈ +0.3 points cancellation (coefficient ≈ 0.032, SE ≈ 0.008) |
+| Break-even elasticity, cost share 0.25 (10% / 20% / 30% discount) | ≈ −1.36 / −1.39 / −1.43 |
+| Break-even, cost share 0.20 / 0.30 (10% discount) | ≈ −1.27 / −1.46 |
 
-## B6. Figures (`outputs/figures/`, via `erfp.viz`)
+**How to read the result (put this in the summary in plain words):**
+- The resort elasticity cannot be pinned down precisely: the robustness checks move it and a placebo fails.
+- **The decision does not depend on the exact value.** Every resort estimate, even an upper bound on responsiveness, sits on the safe side of the break-even line (a discount needs elasticity beyond about −1.36). So room-rate discounts are very unlikely to raise profit.
+- Value-add packages give the guest the same perceived value at about 40% of the cost.
+- In weeks where capacity binds, a discount cannot sell extra rooms at all.
+
+## B5. Figures (`outputs/figures/`, via `erfp.viz`)
 
 | File | Content |
 | --- | --- |
-| `pol_01_channel_effects.png` | Raw difference, matched ATT, IPW ATT and AIPW ATE with 95% CIs (points with error bars), overall and per hotel; zero line |
-| `pol_02_balance.png` | Love plot: \|SMD\| per covariate before vs after matching, with the 0.1 line; readable names, top 20 |
-| `pol_03_propensity_overlap.png` | Propensity distributions, direct vs online agent (before and after matching) |
-| `pol_04_refutation.png` | DoWhy estimate vs each refuter's new effect (the placebo should be about 0) |
-| `pol_05_power_curves.png` | Reconfirmation: analytic power vs n per arm for each relative effect, with simulated points plain vs adjusted |
-| `pol_06_test_durations.png` | Weeks needed per test and relative effect, 184-room vs 100-room resort (grouped bars, log scale if needed) |
-| `pol_07_peeking.png` | False-positive rate vs number of looks, with the 5% line |
-| `pol_08_simulated_experiment.png` | The simulated reconfirmation trial: control vs treatment rates, effect with CI, plain vs adjusted |
-| `pol_09_deposit_evidence.png` | Refundable and Non Refund vs No Deposit: raw vs matched estimates with CIs, labelled "not decision-grade" / "recording artifact" |
+| `pr_01_price_follows_demand.png` | Weekly mean ADR vs weekly room-nights per hotel, colored by season, with the naive fit line: the positive slope |
+| `pr_02_elasticity_estimates.png` | Coefficient plot with 95% CIs: naive models, room-type panel (overall, per hotel, per hotel × season), market-segment panel; shaded break-even band (−1.36 to −1.43) and a zero line |
+| `pr_03_robustness.png` | Resort elasticity vs minimum cell size, plus the placebo coefficient with CI |
+| `pr_04_break_even.png` | Break-even elasticity vs discount for each cost share, with the resort estimate's CI as a band |
+| `pr_05_discount_scenarios.png` | Resort heatmap: profit change (%) by discount × elasticity scenario, one panel per season; cells at the capacity cap marked |
+| `pr_06_capacity_slack.png` | Weekly occupancy distribution per hotel × season, with the 90% line |
+| `pr_07_package_vs_discount.png` | Profit per baseline room-night: no action vs 10% discount vs 10%-value package, at the estimated elasticity and at −1.5 |
+| `pr_08_price_cancel.png` | Binned relative price (vs going rate) against the residualised cancellation rate, with the fitted line |
 
-## B7. Tables
+## B6. Tables
 
 `outputs/tables/`:
-- `pol_channel_sample.csv`
-- `pol_balance.csv`
-- `pol_channel_effects.csv` (method × scope: estimate, CI, n)
-- `pol_sensitivity.csv` (risk ratio, E-value)
-- `pol_refutation.csv`
-- `pol_channel_value.csv`
-- `pol_deposit_check.csv`
-- `pol_test_plan.csv`
-- `pol_power_sim.csv`
-- `pol_peeking.csv`
-- `pol_simulated_experiment.csv`
+- `pr_sample.csv`
+- `pr_naive_models.csv`
+- `pr_panel_models.csv`
+- `pr_robustness.csv`
+- `pr_price_cancel.csv`
+- `pr_break_even.csv`
+- `pr_capacity_slack.csv`
+- `pr_discount_scenarios.csv`
+- `pr_package_vs_discount.csv`
+- `pr_pricing_rules.csv`
 
-## B8. Summary section (stage `policy`)
+## B7. Summary section (stage `pricing`)
 
-Write it with `write_summary_section("policy", ...)`. Sections:
+Write it with `write_summary_section("pricing", ...)`. Sections:
 
 1. Run info and timing per step
-2. **Channel study:** question, sample, covariates and why the excluded ones are excluded
-3. Balance and overlap
-4. **Effects:** table; plain reading ("about X of the Y-point raw gap is explained by who books direct; the remaining Z points is the estimated channel effect"); ATT vs ATE sentence; by hotel
-5. Robustness: refuters and E-value in plain words ("an unmeasured factor would need to be associated with both channel and cancellation by a risk ratio of about 2.5 to explain the effect away")
-6. **Money view:** most a perk can cost per booking moved to direct, with the stated assumptions
-7. **Deposits: what the data cannot tell us,** and why this leads to an experiment
-8. **Test plan:** table, durations at 184 and 100 rooms, money per week; which tests are realistic for a single resort
-9. Simulation evidence: power check, the risk-score adjustment saving, peeking
-10. Hand-off:
-    - the channel effect and value go to the channel plan and the marketing plan
-    - the test plan goes to the report and the app's "experiments" page
-11. Figures (list every file)
-12. Deviations and notes
+2. **Why naive elasticity is wrong** (table and one plain paragraph)
+3. **Within-week room-type elasticity:** table; the upper-bound argument; why the City is not identified; why no Part 2 segment panel
+4. **Robustness**, including the placebo result stated plainly
+5. Price and cancellation (one sentence on what it means for rate parity and price matching)
+6. **Economics:** break-even table, capacity slack, discount scenarios (resort), package vs discount
+7. **Pricing rules** table, plus the plain reading from B4
+8. Hand-off:
+   - the pricing rules and package economics go to the marketing plan and the app
+   - capacity slack goes to the channel plan
+9. Figures (list every file)
+10. Deviations and notes
 
-## B9. Notebook and tests
+## B8. Notebook and tests
 
-**`notebooks/05_policy_tests.ipynb`** displays and explains only, in this order:
-- the channel question, then balance, then effects, then robustness, then money, then deposits, then the test plan, then simulations
+**`notebooks/06_pricing.ipynb`** displays and explains only, in this order:
+- naive, then within-week, then robustness, then price and cancellation, then economics, then rules
 
 **Do not execute it** (Rule 15).
 
-**`tests/test_policy.py`**, on synthetic data or small samples; total under 30 seconds:
-1. `causal_sample` keeps only treatment and control rows, removes duplicates and applies the deposit filter.
-2. No `excluded_on_purpose` column, and nothing from `columns.leakage`, enters `covariate_matrix`.
-3. Synthetic data with a known effect of −0.10 and confounding by one covariate: the raw difference is biased, and the matched ATT recovers −0.10 ± 0.03.
-4. `match_nearest` respects the caliper and returns only valid indices.
-5. `balance_table`: SMD after ≤ SMD before for the confounder in test 3.
-6. `e_value(0.63)` ≈ 2.55 (± 0.02); `e_value(1)` = 1.
-7. `channel_value` matches a hand calculation.
-8. `sample_size_two_proportions(0.692, 0.10, 0.05, 0.8)` ≈ 738 (± 5).
-9. `duration_weeks(738, 122)` ≈ 12.1.
-10. `simulate_power` with no effect gives a rejection rate ≈ alpha (±0.03 with 1,000 sims).
-11. `simulate_peeking`: false positives with 10 looks > with 1 look.
-12. The pool shift: after recalibration the mean of `pool_p` equals the baseline (±1e-6).
-13. `analyse_experiment` with a covariate returns a CI no wider than without it, on data where the covariate predicts y.
-14. The `--quick` pilot writes only `_quick` files.
+**`tests/test_pricing.py`**, synthetic or small samples; total under 30 seconds:
+1. `pricing_sample` removes duplicates, Non Refund, ADR ≤ 0 and zero-night rows; a week's season equals its Monday's season.
+2. `demand_panel` sums room-nights, averages ADR, and drops cells under `min_cell`.
+3. Synthetic panel with true elasticity −0.8 plus week and room-type effects: `panel_elasticity` recovers −0.8 ± 0.1.
+4. Synthetic data where price follows demand: the naive estimate is positive and the panel estimate is negative.
+5. `break_even_elasticity(0.10, 0.25)` ≈ −1.36 (± 0.01); `break_even_elasticity(0.20, 0.25)` ≈ −1.39.
+6. `discount_scenarios`: room-nights after never exceed capacity; with e = 0 and d > 0, revenue falls by exactly d.
+7. `package_vs_discount`: with cost_share_of_value < 1, the package beats the discount at any elasticity.
+8. `pricing_rules`: a binding-capacity row gets the "Hold price" rule; a positive elasticity gets the "not identified" rule.
+9. `price_cancel_effect` on synthetic data with a known coefficient recovers it ± 0.01.
+10. The `--quick` pilot writes only `_quick` files.
 
-## B10. Commit plan (do not push)
+## B9. Commit plan (do not push)
 
-1. `policy: add config and dependency`
-2. `policy: add causal sample, propensity, matching and balance`
-3. `policy: add effect estimators, E-value, refutation and channel value`
-4. `policy: add deposit checks`
-5. `policy: add test plan, power, simulation and peeking`
-6. `policy: add figures`
-7. `policy: add stage, tests, notebook and summary`
+1. `policy: wording, DoWhy explanation and seeded refuters` (B0)
+2. `pricing: add config and dependency`
+3. `pricing: add sample, demand panels and elasticity models`
+4. `pricing: add robustness and price-cancel effect`
+5. `pricing: add break-even, capacity slack, scenarios, packages and rules`
+6. `pricing: add figures`
+7. `pricing: add stage, tests, notebook and summary`
 
-Do not update "Completed stages"; that happens after the full run has been checked.
+## B10. Hand-over
 
-## B11. Hand-over
-
-After the pilot is clean and committed, stop. Do not run the full stage or execute the notebook. Print this command for the user, exactly:
+After the pilot is clean and committed, stop. Do not run full stages or execute notebooks. The B0 fixes change the policy outputs, so the full-run command reruns `policy` first. Print this command for the user, exactly:
 
 ```bash
-set -o pipefail && mkdir -p outputs/logs && PYTHONUNBUFFERED=1 python -m erfp policy 2>&1 | tee "outputs/logs/policy_$(date +%Y%m%d_%H%M).log" \
+set -o pipefail && mkdir -p outputs/logs && STAMP=$(date +%Y%m%d_%H%M) \
+  && PYTHONUNBUFFERED=1 python -m erfp policy 2>&1 | tee "outputs/logs/policy_${STAMP}.log" \
+  && PYTHONUNBUFFERED=1 python -m erfp pricing 2>&1 | tee "outputs/logs/pricing_${STAMP}.log" \
   && pytest \
-  && jupyter nbconvert --to notebook --execute --inplace notebooks/05_policy_tests.ipynb
+  && jupyter nbconvert --to notebook --execute --inplace notebooks/05_policy_tests.ipynb notebooks/06_pricing.ipynb
 ```
 
-Also give an estimate of the full-run time based on the pilot timings.
+Also give an estimate of the full-run time based on the pilot timings (policy took about 100 s last time).
 
-## B12. Report (reply with this)
+## B11. Report (reply with this)
 
 1. `pytest` result and run time.
-2. Pilot result (labelled **pilot**, 10k sample): every step's time; raw difference; matched ATT; max |SMD| after; E-value; reconfirmation n per arm at 10%; peeking false positives.
-3. Differences from expected values, with causes.
-4. Commits.
-5. The exact full-run command (B11) and the time estimate.
+2. B0 changes, in one line each.
+3. Pilot result (labelled **pilot**, Resort only): every step's time; room-type panel elasticity with SE; by-season estimates; placebo coefficient; price-cancel effect; break-even values; the resort pricing rules.
+4. Differences from expected values, with causes.
+5. Commits.
+6. The exact full-run command (B10) and the time estimate.
 
 ### Acceptance checklist (pilot stage)
 
+- [ ] B0 fixes committed
 - [ ] `pytest` passes (all stages, under 2 minutes)
-- [ ] `python -m erfp policy --quick` runs end to end in under 60 s with step headers and tqdm bars, and writes only `_quick` files
-- [ ] No full run executed; notebook not executed
+- [ ] `python -m erfp pricing --quick` runs end to end in under 60 s with step headers, and writes only `_quick` files
+- [ ] No full run executed; notebooks not executed
 - [ ] Full-run command and time estimate handed over
