@@ -21,8 +21,8 @@ The motivating case is Bangladesh's seasonal beach resorts, such as those in Cox
 | Cancellation model | `python -m erfp model` | Calibrated risk scores, reasons, risk bands with actions, leakage audit, money comparison, lite model | done |
 | Demand forecast | `python -m erfp forecast` | Rooms on the books by lead time, booking curves, pickup and time-series forecasts, monthly cancellation-rate forecast, seasonal recalibration, weekly demand and 13-week forward forecast | done |
 | Policy tests | `python -m erfp policy` | Causal channel study (direct vs online agent), deposit evidence check, A/B test plan with power and durations, simulations (risk-score adjustment, peeking) | done |
-| Price elasticity | — | Elasticity by season and segment | next |
-| Channel plan | — | Overbooking and channel plan (PuLP) | planned |
+| Price response | `python -m erfp pricing` | Naive vs within-week elasticity, robustness, price and cancellation, break-even elasticity, capacity slack, discount scenarios, packages vs discounts, pricing rules | done |
+| Channel plan | — | Overbooking and channel plan (PuLP) | next |
 | Dashboard and app | — | Tableau Public story; Streamlit "upload your bookings" app | planned |
 
 ## Course techniques used so far
@@ -42,6 +42,7 @@ The motivating case is Bangladesh's seasonal beach resorts, such as those in Cox
 | Time-series forecasting (seasonal naive, Holt-Winters, SARIMAX with Fourier terms, Prophet) and rolling-origin evaluation | `forecast` · `forecast.py` |
 | A/B test design: power analysis, sample size, duration, guardrails, simulation, peeking | `policy` · `experiment.py` |
 | Causal inference: propensity matching, weighting, doubly robust estimation, DoWhy refutation, E-value | `policy` · `causal.py` |
+| Pricing analytics: log-log elasticity with two-way fixed effects, robustness and placebo, break-even elasticity, discount scenarios | `pricing` · `pricing.py` |
 
 ## Headline results so far
 
@@ -93,6 +94,20 @@ All numbers come from `outputs/summary.md`.
   - Using the cancellation risk score as a covariate raises power from 0.80 to 0.84 at the same sample size.
   - Checking results 30 times instead of once raises false alarms from 5% to 29%, so test length is fixed in advance.
 
+**Price response**
+- **The naive analysis is wrong.** Regressing room-nights on price gives a *positive* elasticity (+0.9 to +1.95), because hotels raise prices when demand is high.
+- **Comparing room types within the same hotel and week**, the resort's elasticity is **−0.64** (95% CI −0.96 to −0.31). This is an upper bound on what a hotel-wide discount could do. The city's estimate stays positive and can't be identified.
+- **The estimate is fragile.** It moves from −0.46 to −0.97 with the minimum cell size, and a placebo test fails. The report says so plainly.
+- **The decision doesn't need a precise number:**
+  - With a 25% cost per occupied room-night, a discount only pays if elasticity is beyond about −1.36 (10% off) to −1.43 (30% off).
+  - A 10% off-season discount at the resort lowers profit by about 7% at the estimate (4–10.5% across the CI).
+  - The resort is full in peak and shoulder seasons (median weekly occupancy 98% and 93%), so a discount can't sell extra rooms there at all.
+  - A value-add package worth the same to the guest, costing the hotel 40% of its face value, beats the equivalent discount.
+- **Pricing rules:**
+  - Hold price in peak and shoulder seasons.
+  - In the resort off-season, keep the price and sell packages by default, and A/B test a 10% discount before any wider one.
+  - Paying 10% above the going rate raises cancellation by only 0.3 points.
+
 Data notes:
 - `deposit_type = Non Refund` cancels 99%. This is a recording artifact in the source data, not an effect of deposits: 93% of these rows are duplicates and most are group bookings.
 - The money values are in EUR, the dataset's currency.
@@ -120,16 +135,17 @@ Data notes:
 │   ├── forecast.py        # on-the-books, booking curves, pickup and time-series forecasts, cancel-rate forecast, recalibration
 │   ├── causal.py          # propensity scores, matching, weighting, balance, refutation, sensitivity
 │   ├── experiment.py      # A/B test design: power, duration, simulation, peeking, analysis
+│   ├── pricing.py         # demand panels, fixed-effects elasticities, robustness, break-even, discount scenarios, pricing rules
 │   ├── viz.py             # plot style and figures
 │   ├── pipeline.py        # stages and the summary report
 │   └── __main__.py        # `python -m erfp <stage>`
-├── notebooks/             # 01 data & KPIs · 02 segments & packages · 03 cancellation model · 04 demand forecast · 05 policy tests
-├── tests/                 # pytest checks (prepare, segment, model, forecast, policy)
+├── notebooks/             # 01 data & KPIs · 02 segments & packages · 03 cancellation model · 04 demand forecast · 05 policy tests · 06 pricing
+├── tests/                 # pytest checks (prepare, segment, model, forecast, policy, pricing)
 ├── data/raw/              # raw CSV (git-ignored) + MANIFEST.json
 ├── data/processed/        # parquet files (git-ignored, re-created by the pipeline)
 ├── outputs/
 │   ├── tables/            # CSV tables (one set per stage)
-│   ├── figures/           # PNG figures: eda_*, sheets_*, seg_*, rules_*, model_*, fc_*, pol_*
+│   ├── figures/           # PNG figures: eda_*, sheets_*, seg_*, rules_*, model_*, fc_*, pol_*, pr_*
 │   ├── sheets/            # CSVs for Google Sheets
 │   ├── models/            # trained models (.joblib git-ignored; _meta.json kept)
 │   ├── templates/         # booking_log_template.csv for hotels without booking software
@@ -157,12 +173,13 @@ python -m erfp segment             # segments and package rules
 python -m erfp model               # cancellation models, leakage audit, money view, lite model
 python -m erfp forecast            # on-the-books, demand and cancellation-rate forecasts
 python -m erfp policy              # causal channel study, deposit check, A/B test plan and simulations
+python -m erfp pricing             # price response, break-even, discount scenarios, pricing rules
 pytest                             # all checks
 ```
 
 Options:
 - `--no-figures` skips the plots.
-- `--quick` (model, forecast, policy) does a fast pilot run on reduced settings and writes separate `_quick` files.
+- `--quick` (model, forecast, policy, pricing) does a fast pilot run on reduced settings and writes separate `_quick` files.
 
 To run a stage and keep a log of its live progress:
 
@@ -170,7 +187,7 @@ To run a stage and keep a log of its live progress:
 set -o pipefail && mkdir -p outputs/logs && PYTHONUNBUFFERED=1 python -m erfp forecast 2>&1 | tee "outputs/logs/forecast_$(date +%Y%m%d_%H%M).log"
 ```
 
-All five stages take about 5–7 minutes on a laptop.
+All six stages take about 5–7 minutes on a laptop.
 
 ## Booking-log template
 
