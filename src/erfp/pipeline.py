@@ -1811,6 +1811,7 @@ def run_policy(figures: bool = True, quick: bool = False) -> None:
     # --- 5. DoWhy refutation + our own permutation placebo ---
     with _step(5, N_STEPS, "DoWhy refutation"):
         dcfg_dowhy = dict(scfg["dowhy"])
+        dcfg_dowhy["random_seed"] = seed       # identical refutation on every run
         n_perm = 3 if quick else scfg.get("placebo_permutations", 20)
         if quick:
             dcfg_dowhy["simulations"] = 3
@@ -1985,11 +1986,17 @@ def _build_policy_summary(sample_tbl, balance, effects, sensitivity, refutation,
     L.append(effects.round(4).to_markdown(index=False))
     matched_att = effects[(effects["method"] == "matched_att") & (effects["scope"] == "overall")]["estimate"].iloc[0]
     explained = s["raw_diff_pts"] - 100 * matched_att
-    L.append(f"\n*About {explained:.0f} of the {abs(s['raw_diff_pts']):.0f}-point raw gap is explained "
-             f"by who books direct; the remaining {abs(100*matched_att):.0f} points is the estimated "
-             "channel effect. Matching/IPW estimate the effect for the kind of guests who book direct "
-             "(ATT); AIPW estimates it for everyone (ATE), which is larger because the two groups "
-             "differ.*")
+    L.append(f"\n*About {abs(explained):.0f} of the {abs(s['raw_diff_pts']):.0f}-point raw gap is "
+             f"explained by who books direct; the remaining {abs(100*matched_att):.0f} points is the "
+             "estimated channel effect. Matching/IPW estimate the effect for the kind of guests who "
+             "book direct (ATT); AIPW estimates it for everyone (ATE), which is larger because the "
+             "two groups differ.*")
+    ate_row = effects[(effects["method"] == "aipw_ate") & (effects["scope"] == "overall")]["estimate"]
+    dowhy_est = refutation.loc[refutation["refuter"] == "estimate", "new_effect"]
+    if len(ate_row) and len(dowhy_est) and pd.notna(dowhy_est.iloc[0]):
+        L.append(f"\n*DoWhy's linear-regression estimate ({100*float(dowhy_est.iloc[0]):.1f} points) "
+                 "averages over all bookings, so it sits between the effect for direct bookers "
+                 f"(ATT, {100*matched_att:.1f}) and for everyone (ATE, {100*float(ate_row.iloc[0]):.1f}).*")
     L.append("")
     L.append("### 5. Robustness")
     L.append(refutation.round(4).to_markdown(index=False))

@@ -234,6 +234,8 @@ def dowhy_refute(sample: pd.DataFrame, X: pd.DataFrame, cfg: dict) -> pd.DataFra
     sims = cfg["simulations"]
     for ref in cfg["refuters"]:
         kwargs = {"num_simulations": sims}
+        if "random_seed" in cfg:                       # seed so refutation is identical on every run
+            kwargs["random_seed"] = cfg["random_seed"]
         if ref == "data_subset_refuter":
             kwargs["subset_fraction"] = cfg["subset_fraction"]
         if ref == "placebo_treatment_refuter":
