@@ -1580,3 +1580,209 @@ def make_policy_figures(effects, balance, ps, T, matched, refutation, power_sim,
     paths.append(savefig(fig_pol_simulated_experiment(sim_exp), "pol_08_simulated_experiment"))
     paths.append(savefig(fig_pol_deposit_evidence(deposit_check), "pol_09_deposit_evidence"))
     return paths
+
+
+# ---------------------------------------------------------------------------
+# Pricing figures (pr_01 .. pr_08)
+# ---------------------------------------------------------------------------
+
+SEASON_COLORS = {"peak": "#e76f51", "shoulder": "#e9c46a", "off": "#2a9d8f"}
+
+
+def fig_pr_price_follows_demand(hw_panel: "pd.DataFrame") -> plt.Figure:
+    """pr_01: weekly mean ADR vs weekly room-nights per hotel, coloured by season, with a naive fit."""
+    set_style()
+    fig, axes = plt.subplots(1, 2, figsize=(13, 5))
+    for ax, hotel in zip(axes, _HOTELS):
+        d = hw_panel[hw_panel["hotel"] == hotel]
+        for s, g in d.groupby("season", observed=True):
+            ax.scatter(g["Q"], g["P"], s=14, alpha=0.6,
+                       color=SEASON_COLORS.get(str(s), "#8d99ae"), label=str(s))
+        if len(d) > 2:
+            b, a = np.polyfit(d["Q"], d["P"], 1)
+            xs = np.linspace(d["Q"].min(), d["Q"].max(), 50)
+            ax.plot(xs, a + b * xs, color="#264653", lw=2,
+                    label=f"fit (slope {b:+.3f})")
+        ax.set_title(hotel); ax.set_xlabel("weekly room-nights")
+        ax.set_ylabel("weekly mean ADR (EUR)"); ax.legend(fontsize=7)
+    fig.suptitle("Price follows demand: higher weeks carry higher ADR", y=1.02)
+    fig.tight_layout()
+    return fig
+
+
+def fig_pr_elasticity_estimates(naive, panel, mseg, break_even_band) -> plt.Figure:
+    """pr_02: coefficient plot (naive, room-type panel, market-segment) with the break-even band."""
+    set_style()
+    rows = []
+    for _, r in naive.iterrows():
+        rows.append((f"naive: {r['name']}", r["elasticity"], r["lo"], r["hi"]))
+    for _, r in panel.iterrows():
+        rows.append((f"room-type: {r['scope']}", r["elasticity"], r["lo"], r["hi"]))
+    for _, r in mseg.iterrows():
+        rows.append((f"market-seg: {r['hotel']}", r["elasticity"], r["lo"], r["hi"]))
+    d = pd.DataFrame(rows, columns=["label", "est", "lo", "hi"]).iloc[::-1].reset_index(drop=True)
+    fig, ax = plt.subplots(figsize=(9, max(5, 0.42 * len(d))))
+    y = np.arange(len(d))
+    ax.axvspan(break_even_band[0], break_even_band[1], color="#e9c46a", alpha=0.3,
+               label=f"break-even ({break_even_band[1]:.2f} to {break_even_band[0]:.2f})")
+    ax.axvline(0, color="#999", ls=":")
+    err = np.vstack([np.nan_to_num((d["est"] - d["lo"]).to_numpy()),
+                     np.nan_to_num((d["hi"] - d["est"]).to_numpy())])
+    colors = ["#2a9d8f" if e < 0 else "#e76f51" for e in d["est"]]
+    ax.errorbar(d["est"], y, xerr=err, fmt="o", ecolor="#8d99ae", capsize=3, linestyle="none")
+    ax.scatter(d["est"], y, color=colors, zorder=3)
+    ax.set_yticks(y); ax.set_yticklabels(d["label"], fontsize=8)
+    ax.set_xlabel("elasticity (lp coefficient)")
+    ax.set_title("Elasticity estimates with 95% CIs (negative = a discount could add demand)")
+    ax.legend(fontsize=8, loc="lower right")
+    fig.tight_layout()
+    return fig
+
+
+def fig_pr_robustness(robustness: "pd.DataFrame") -> plt.Figure:
+    """pr_03: Resort elasticity vs minimum cell size, plus the placebo coefficient with CI."""
+    set_style()
+    d = robustness[robustness["hotel"] == "Resort Hotel"]
+    mc = d[d["check"] == "min_cell"].sort_values("param")
+    pl = d[d["check"] == "placebo_next_week"]
+    fig, ax = plt.subplots(figsize=(9, 5))
+    err = np.vstack([(mc["elasticity"] - mc["lo"]).to_numpy(),
+                     (mc["hi"] - mc["elasticity"]).to_numpy()])
+    ax.errorbar(mc["param"], mc["elasticity"], yerr=err, fmt="o-", color="#2a9d8f",
+                capsize=4, label="min-cell elasticity")
+    if len(pl):
+        p = pl.iloc[0]
+        ax.errorbar([max(mc["param"]) + 5], [p["elasticity"]],
+                    yerr=[[p["elasticity"] - p["lo"]], [p["hi"] - p["elasticity"]]],
+                    fmt="s", color="#e76f51", capsize=4,
+                    label=f"placebo next-week price ({p['elasticity']:.2f})")
+    ax.axhline(0, color="#999", ls=":")
+    ax.set_xlabel("minimum bookings per cell"); ax.set_ylabel("elasticity")
+    ax.set_title("Resort elasticity is fragile; the next-week placebo is not ~0")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def fig_pr_break_even(break_even: "pd.DataFrame", resort_lo: float, resort_hi: float) -> plt.Figure:
+    """pr_04: break-even elasticity vs discount for each cost share, with the resort estimate's CI band."""
+    set_style()
+    fig, ax = plt.subplots(figsize=(9, 5))
+    for cs, g in break_even.groupby("cost_share"):
+        g = g.sort_values("discount")
+        ax.plot(g["discount"] * 100, g["break_even"], "o-", label=f"cost share {cs:.0%}")
+    ax.axhspan(resort_lo, resort_hi, color="#2a9d8f", alpha=0.2,
+               label=f"resort estimate CI ({resort_lo:.2f} to {resort_hi:.2f})")
+    ax.set_xlabel("discount (%)"); ax.set_ylabel("break-even elasticity")
+    ax.set_title("A discount only pays if elasticity is below the break-even line")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def fig_pr_discount_scenarios(scenarios: "pd.DataFrame", hotel: str = "Resort Hotel") -> plt.Figure:
+    """pr_05: heatmap of profit change (%) by discount x elasticity scenario, one panel per season."""
+    set_style()
+    d = scenarios[scenarios["hotel"] == hotel]
+    seasons = list(d["season"].unique())
+    fig, axes = plt.subplots(1, len(seasons), figsize=(5 * len(seasons), 4.5), squeeze=False)
+    for ax, s in zip(axes[0], seasons):
+        g = d[d["season"] == s]
+        piv = g.pivot_table(index="elasticity_label", columns="discount",
+                            values="profit_change_pct")
+        cap = g.pivot_table(index="elasticity_label", columns="discount",
+                            values="at_capacity", aggfunc="max")
+        sns.heatmap(piv * 100, annot=True, fmt=".0f", cmap="RdYlGn", center=0, ax=ax,
+                    cbar=False, annot_kws={"fontsize": 7})
+        for i in range(cap.shape[0]):               # mark cells pinned at capacity
+            for j in range(cap.shape[1]):
+                if bool(cap.iloc[i, j]):
+                    ax.add_patch(plt.Rectangle((j, i), 1, 1, fill=False, edgecolor="#264653", lw=2))
+        ax.set_title(f"{hotel} — {s}"); ax.set_xlabel("discount"); ax.set_ylabel("elasticity")
+    fig.suptitle("Profit change (%) by discount x elasticity (boxed = capacity cap)", y=1.03)
+    fig.tight_layout()
+    return fig
+
+
+def fig_pr_capacity_slack(occupancy_weekly: "pd.DataFrame", capacity: dict,
+                          threshold: float) -> plt.Figure:
+    """pr_06: weekly occupancy distribution per hotel x season, with the threshold line."""
+    set_style()
+    d = occupancy_weekly.copy()
+    d["occupancy"] = d["rooms"] / d["hotel"].astype(str).map(capacity)
+    d["group"] = d["hotel"].astype(str).str.replace(" Hotel", "", regex=False) + "\n" + d["season"].astype(str)
+    order = sorted(d["group"].unique())
+    fig, ax = plt.subplots(figsize=(10, 5))
+    sns.boxplot(data=d, x="group", y="occupancy", order=order, ax=ax,
+                showfliers=False, color="#8d99ae")
+    ax.axhline(threshold, color="#e76f51", ls="--", label=f"{threshold:.0%} binding line")
+    ax.yaxis.set_major_formatter(mticker.PercentFormatter(1.0))
+    ax.set_xlabel(""); ax.set_ylabel("weekly occupancy")
+    ax.set_title("Weekly occupancy by hotel x season")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def fig_pr_package_vs_discount(package: "pd.DataFrame") -> plt.Figure:
+    """pr_07: profit per baseline room-night: no action vs discount vs package, at two elasticities."""
+    set_style()
+    d = package.copy()
+    els = sorted(d["elasticity"].unique())
+    options = ["no_action", "discount", "package"]
+    opt_colors = {"no_action": "#8d99ae", "discount": "#e76f51", "package": "#2a9d8f"}
+    x = np.arange(len(els)); w = 0.25
+    fig, ax = plt.subplots(figsize=(9, 5))
+    for k, opt in enumerate(options):
+        vals = [float(d[(d["elasticity"] == e) & (d["option"] == opt)]["profit_per_rn"].iloc[0])
+                for e in els]
+        ax.bar(x + (k - 1) * w, vals, w, label=opt.replace("_", " "), color=opt_colors[opt])
+    ax.set_xticks(x); ax.set_xticklabels([f"e = {e:.2f}" for e in els])
+    ax.set_ylabel("profit per baseline room-night (x ADR)")
+    ax.set_title("A value-add package beats a price cut at any elasticity")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def fig_pr_price_cancel(binned: "pd.DataFrame", coef: float) -> plt.Figure:
+    """pr_08: binned relative price (vs going rate) against cancellation, with the fitted LPM slope."""
+    set_style()
+    fig, ax = plt.subplots(figsize=(9, 5))
+    ax.scatter(binned["rel_price_mid"] * 100, binned["mean_cancel"], s=binned["n"] / binned["n"].max() * 120,
+               color="#2a9d8f", alpha=0.7, label="binned mean")
+    xs = np.linspace(binned["rel_price_mid"].min(), binned["rel_price_mid"].max(), 50)
+    base = binned["mean_cancel"].mean()
+    ax.plot(xs * 100, base + coef * xs, color="#264653", lw=2,
+            label=f"LPM slope ({coef:.3f})")
+    ax.axvline(0, color="#999", ls=":")
+    ax.yaxis.set_major_formatter(mticker.PercentFormatter(1.0))
+    ax.set_xlabel("relative price vs going rate (%)"); ax.set_ylabel("cancellation rate")
+    ax.set_title("Paying above the going rate for the same stay cancels a little more")
+    ax.legend(fontsize=8)
+    fig.tight_layout()
+    return fig
+
+
+def make_pricing_figures(hw_panel, naive, panel, robustness, break_even, scenarios,
+                         occupancy_weekly, capacity, package, price_cancel, threshold) -> list[Path]:
+    """Generate all eight pricing figures and return their paths."""
+    mseg = robustness[robustness["check"] == "market_segment"]
+    be25 = break_even[break_even["cost_share"] == 0.25]
+    band = (float(be25["break_even"].min()), float(be25["break_even"].max()))
+    resort = panel[panel["scope"] == "Resort Hotel"]
+    r_lo = float(resort["lo"].iloc[0]) if len(resort) else -1.0
+    r_hi = float(resort["hi"].iloc[0]) if len(resort) else 0.0
+    paths = []
+    paths.append(savefig(fig_pr_price_follows_demand(hw_panel), "pr_01_price_follows_demand"))
+    paths.append(savefig(fig_pr_elasticity_estimates(naive, panel, mseg, band),
+                         "pr_02_elasticity_estimates"))
+    paths.append(savefig(fig_pr_robustness(robustness), "pr_03_robustness"))
+    paths.append(savefig(fig_pr_break_even(break_even, r_lo, r_hi), "pr_04_break_even"))
+    paths.append(savefig(fig_pr_discount_scenarios(scenarios), "pr_05_discount_scenarios"))
+    paths.append(savefig(fig_pr_capacity_slack(occupancy_weekly, capacity, threshold),
+                         "pr_06_capacity_slack"))
+    paths.append(savefig(fig_pr_package_vs_discount(package), "pr_07_package_vs_discount"))
+    paths.append(savefig(fig_pr_price_cancel(price_cancel["binned"], price_cancel["coef"]),
+                         "pr_08_price_cancel"))
+    return paths

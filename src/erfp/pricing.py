@@ -213,13 +213,13 @@ def price_cancel_effect(sample: pd.DataFrame, cfg: dict) -> dict:
     change = pcc["report_price_change"]
     effect_points = coef * np.log1p(change) * 100
     edges = np.linspace(-0.5, 0.5, 11)
-    b = pd.cut(d["rel_price"], bins=edges)
-    binned = (d.groupby(b, observed=True)["is_canceled"].agg(mean_cancel="mean", n="size")
-              .reset_index())
-    binned["rel_price_mid"] = binned["rel_price"].apply(lambda x: float(x.mid))
+    grp = d.groupby(pd.cut(d["rel_price"], bins=edges), observed=True)["is_canceled"].agg(
+        mean_cancel="mean", n="size")
+    binned = pd.DataFrame({"rel_price_mid": [float(iv.mid) for iv in grp.index],
+                           "mean_cancel": grp["mean_cancel"].to_numpy(),
+                           "n": grp["n"].to_numpy()})
     return {"coef": coef, "se": se, "effect_points": float(effect_points),
-            "report_price_change": change,
-            "binned": binned[["rel_price_mid", "mean_cancel", "n"]]}
+            "report_price_change": change, "binned": binned}
 
 
 # ---------------------------------------------------------------------------
