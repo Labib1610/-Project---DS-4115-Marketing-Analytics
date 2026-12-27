@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 import seaborn as sns
 
-from erfp.config import get_logger, out_dir
+from erfp.config import get_logger, load_config, out_dir
 
 _log = get_logger(__name__)
 
