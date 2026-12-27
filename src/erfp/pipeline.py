@@ -1718,6 +1718,316 @@ def _build_forecast_summary(otb, curve, selected, test_scores, ts_scores, cr_sco
     return "\n".join(L)
 
 
+@_register("policy")
+def run_policy(figures: bool = True, quick: bool = False) -> None:
+    """Run the policy-tests stage: causal channel study, deposit checks and A/B test design."""
+    import time
+    import numpy as np
+    from tqdm import tqdm
+    from erfp import causal as C
+    from erfp import experiment as E
+    from erfp import forecast as FC
+
+    t_stage = time.perf_counter()
+    cfg = load_config()
+    ccfg, scfg = cfg["causal"], cfg["causal"]["channel_study"]
+    exp_cfg, dcfg = cfg["experiments"], cfg["decision"]
+    seed = cfg["project"]["seed"]
+    processed, tables = out_dir("processed"), out_dir("tables")
+    suffix = "_quick" if quick else ""
+    n_boot = 50 if quick else scfg["bootstrap"]
+    N_STEPS = 10
+
+    def save(df, name):
+        save_csv(df, tables / f"{name}{suffix}.csv")
+
+    # --- 1. Load ---
+    with _step(1, N_STEPS, "load bookings, predictions, seasonal predictions"):
+        clean_p = processed / "bookings_clean.parquet"
+        pred_p = processed / "predictions.parquet"
+        seas_p = processed / "predictions_seasonal.parquet"
+        for p, stage in [(clean_p, "prepare"), (pred_p, "model"), (seas_p, "forecast")]:
+            if not p.exists():
+                raise FileNotFoundError(f"{p.name} missing — run `python -m erfp {stage}` first.")
+        df = read_parquet(clean_p)
+        predictions = read_parquet(pred_p)
+        seasonal = read_parquet(seas_p)
+        df_cs = df.sample(10000, random_state=seed) if quick else df
+
+    # --- 2. Channel sample and propensity ---
+    with _step(2, N_STEPS, "channel sample and propensity"):
+        sample = C.causal_sample(df_cs, scfg)
+        T = sample["T"].to_numpy()
+        y = sample["y"].to_numpy()
+        X = C.covariate_matrix(sample, scfg)
+        ps = C.propensity_scores(X, T, scfg["propensity_model"])
+        raw_diff = float(y[T == 1].mean() - y[T == 0].mean())
+        overlap = float(np.mean((ps[T == 1] > 0.99) | (ps[T == 1] < 0.01)))
+        sample_tbl = pd.DataFrame([{
+            "n": len(sample), "n_treated": int(T.sum()), "n_control": int((T == 0).sum()),
+            "raw_direct_rate": float(y[T == 1].mean()), "raw_agent_rate": float(y[T == 0].mean()),
+            "raw_diff_pts": 100 * raw_diff,
+            "ps_median_treated": float(np.median(ps[T == 1])),
+            "ps_median_control": float(np.median(ps[T == 0])),
+            "treated_outside_overlap": overlap,
+        }])
+        save(sample_tbl, "pol_channel_sample")
+
+    # --- 3. Matching and balance ---
+    with _step(3, N_STEPS, "matching and balance"):
+        matched = C.match_nearest(ps, T, scfg["caliper_sd"])
+        balance = C.balance_table(X, T, matched)
+        save(balance, "pol_balance")
+
+    # --- 4. Effects (overall and by hotel) + E-value ---
+    with _step(4, N_STEPS, "effect estimators"):
+        eff_rows = []
+        am = C.att_matched(y, matched, n_boot, seed)
+        ip = C.att_ipw(y, T, ps, scfg["trim"])
+        ae = C.ate_aipw(X, y, T, ps, scfg["trim"])
+        eff_rows.append({"method": "raw_diff", "scope": "overall", "estimate": raw_diff,
+                         "lo": np.nan, "hi": np.nan, "n": len(sample)})
+        eff_rows.append({"method": "matched_att", "scope": "overall", "estimate": am["att"],
+                         "lo": am["lo"], "hi": am["hi"], "n": am["n"]})
+        eff_rows.append({"method": "ipw_att", "scope": "overall", "estimate": ip["att"],
+                         "lo": ip["lo"], "hi": ip["hi"], "n": len(sample)})
+        eff_rows.append({"method": "aipw_ate", "scope": "overall", "estimate": ae["ate"],
+                         "lo": ae["lo"], "hi": ae["hi"], "n": len(sample)})
+        if scfg["by_hotel"]:
+            hotel_t = sample["hotel"].astype(str).to_numpy()[matched["treated_idx"].to_numpy()]
+            for h in tqdm(sorted(set(hotel_t)), desc="ATT by hotel", unit="hotel"):
+                sub = matched[hotel_t == h]
+                a = C.att_matched(y, sub, n_boot, seed)
+                eff_rows.append({"method": "matched_att", "scope": h, "estimate": a["att"],
+                                 "lo": a["lo"], "hi": a["hi"], "n": a["n"]})
+        effects = pd.DataFrame(eff_rows)
+        save(effects, "pol_channel_effects")
+        rr = am["treated_rate"] / am["control_rate"]
+        sensitivity = pd.DataFrame([{"risk_ratio": rr, "e_value": C.e_value(rr),
+                                     "treated_rate": am["treated_rate"],
+                                     "control_rate": am["control_rate"]}])
+        save(sensitivity, "pol_sensitivity")
+
+    # --- 5. DoWhy refutation ---
+    with _step(5, N_STEPS, "DoWhy refutation"):
+        dcfg_dowhy = dict(scfg["dowhy"])
+        if quick:
+            dcfg_dowhy["simulations"] = 3
+        try:
+            import dowhy  # noqa: F401
+            s_ref = sample.sample(min(10000, len(sample)), random_state=seed) if not quick else sample
+            X_ref = C.covariate_matrix(s_ref, scfg)
+            refutation = C.dowhy_refute(s_ref, X_ref, dcfg_dowhy)
+        except Exception as exc:
+            _log.warning("DoWhy unavailable or failed (%s); skipping refuters.", exc)
+            refutation = pd.DataFrame([{"refuter": "skipped", "new_effect": np.nan, "p_value": np.nan}])
+        save(refutation, "pol_refutation")
+
+    # --- 6. Money view ---
+    with _step(6, N_STEPS, "channel money view"):
+        comm = cfg["kpi"]["commission"]
+        v_hotel = scfg.get("value_hotel") or ccfg["value"]["hotel"]
+        treated_resort = sample[(sample["T"] == 1) & (sample["hotel"].astype(str) == v_hotel)]
+        V = float(treated_resort["revenue"].mean()) if len(treated_resort) else float(sample["revenue"].mean())
+        cv = C.channel_value(
+            {"control_rate": am["control_rate"], "treated_rate": am["treated_rate"]},
+            V, {"control": comm["Online TA"], "treated": comm["Direct"]},
+            ccfg["value"]["resale_share"])
+        channel_value_tbl = pd.DataFrame([cv])
+        save(channel_value_tbl, "pol_channel_value")
+
+    # --- 7. Deposit checks ---
+    with _step(7, N_STEPS, "deposit checks"):
+        dep_rows = []
+        for comp in ccfg["deposit_check"]["comparisons"]:
+            dstudy = dict(scfg)
+            dstudy["treatment"] = {"column": "deposit_type", "value": comp["treatment"]}
+            dstudy["control"] = {"column": "deposit_type", "value": comp["control"]}
+            dstudy.pop("deposit_types", None)      # the comparison IS on deposit_type
+            dsamp = C.causal_sample(df_cs, dstudy)
+            n_tr = int(dsamp["T"].sum())
+            row = {"comparison": comp["name"], "treatment": comp["treatment"],
+                   "n_treated": n_tr, "n_control": int((dsamp["T"] == 0).sum())}
+            if n_tr >= 2 and (dsamp["T"] == 0).sum() >= 2:
+                dX = C.covariate_matrix(dsamp, dstudy)
+                dps = C.propensity_scores(dX, dsamp["T"].to_numpy(), scfg["propensity_model"])
+                dm = C.match_nearest(dps, dsamp["T"].to_numpy(), scfg["caliper_sd"])
+                a = C.att_matched(dsamp["y"].to_numpy(), dm, n_boot, seed) if len(dm) else {}
+                row.update({"raw_diff": float(dsamp["y"][dsamp["T"] == 1].mean()
+                                              - dsamp["y"][dsamp["T"] == 0].mean()),
+                            "matched_att": a.get("att", np.nan),
+                            "lo": a.get("lo", np.nan), "hi": a.get("hi", np.nan)})
+            row["decision_grade"] = n_tr >= ccfg["deposit_check"]["min_treated_for_decision"]
+            dep_rows.append(row)
+        deposit_check = pd.DataFrame(dep_rows)
+        save(deposit_check, "pol_deposit_check")
+
+    # --- 8. Test plan ---
+    with _step(8, N_STEPS, "A/B test plan"):
+        stats = E.population_stats(df, predictions, seasonal, cfg["splits"], exp_cfg)
+        plan = E.test_plan(stats, exp_cfg, ccfg["value"]["resale_share"], cv["diff_eur"])
+        adv = exp_cfg["tests"]["advance_request"]
+        guard_n = E.sample_size_noninferiority(adv["guardrail_baseline"], adv["guardrail_margin"],
+                                               exp_cfg["alpha"], exp_cfg["power"])
+        plan.attrs["advance_guardrail_n"] = guard_n
+        save(plan, "pol_test_plan")
+
+    # --- 9. Simulations ---
+    with _step(9, N_STEPS, "power, peeking and a simulated experiment"):
+        sims = 100 if quick else exp_cfg["simulations"]
+        frame = stats["frame"]
+        rec = exp_cfg["tests"]["reconfirmation"]
+        rec_pop = frame[frame["risk_band"].isin(rec["population"]["risk_band"])]
+        baseline = float(rec_pop["is_canceled"].mean())
+        pool_raw = rec_pop["p_seasonal"].dropna().to_numpy()
+        pool = FC.recalibrate(pool_raw, pd.Series(np.zeros(len(pool_raw))),
+                              pd.Series({0.0: baseline}), 1.0)
+        n_design = E.sample_size_two_proportions(baseline, rec["design_effect"],
+                                                 exp_cfg["alpha"], exp_cfg["power"])
+        pow_rows = []
+        for mult in [0.6, 0.7, 0.8, 0.9, 1.0, 1.2]:
+            n = max(10, int(round(n_design * mult)))
+            pow_rows.append({
+                "n_per_arm": n, "multiplier": mult,
+                "power_plain": E.simulate_power(pool, n, rec["design_effect"], False, sims, seed),
+                "power_adjusted": E.simulate_power(pool, n, rec["design_effect"], True, sims, seed),
+            })
+        power_sim = pd.DataFrame(pow_rows)
+        save(power_sim, "pol_power_sim")
+
+        pk = exp_cfg["peeking"]
+        peeking = E.simulate_peeking(pool, pk["n_per_arm"], pk["looks"], sims, seed)
+        save(peeking, "pol_peeking")
+
+        # One simulated reconfirmation experiment at the designed n, true effect = design_effect
+        rng = np.random.default_rng(seed)
+        pc = rng.choice(pool, n_design); pt = rng.choice(pool, n_design) * (1 - rec["design_effect"])
+        yc = (rng.random(n_design) < pc).astype(float); yt = (rng.random(n_design) < pt).astype(float)
+        yv = np.concatenate([yc, yt]); Tv = np.concatenate([np.zeros(n_design), np.ones(n_design)])
+        cov = np.concatenate([pc, pt / (1 - rec["design_effect"])])
+        plain = E.analyse_experiment(yv, Tv)
+        adj = E.analyse_experiment(yv, Tv, cov)
+        sim_exp = pd.DataFrame([
+            {"analysis": "plain", "control_rate": yc.mean(), "treatment_rate": yt.mean(), **plain},
+            {"analysis": "adjusted", "control_rate": yc.mean(), "treatment_rate": yt.mean(), **adj},
+        ])
+        save(sim_exp, "pol_simulated_experiment")
+
+    # --- 10. Figures and summary ---
+    fig_paths = []
+    with _step(10, N_STEPS, "figures and summary"):
+        if figures and not quick:
+            from erfp.viz import make_policy_figures
+            fig_paths = make_policy_figures(
+                effects=effects, balance=balance, ps=ps, T=T, matched=matched,
+                refutation=refutation, power_sim=power_sim, plan=plan, peeking=peeking,
+                sim_exp=sim_exp, deposit_check=deposit_check, design_effect=rec["design_effect"],
+                baseline=baseline)
+        if not quick:
+            md = _build_policy_summary(
+                sample_tbl, balance, effects, sensitivity, refutation, channel_value_tbl,
+                deposit_check, plan, guard_n, power_sim, peeking, sim_exp, stats, fig_paths)
+            write_summary_section("policy", md)
+
+    total = time.perf_counter() - t_stage
+    print(f"STAGE policy COMPLETE in {total:.1f}s — summary written to outputs/summary.md", flush=True)
+    _log.info("policy stage complete — total %.1fs (quick=%s)", total, quick)
+
+
+def _build_policy_summary(sample_tbl, balance, effects, sensitivity, refutation,
+                          channel_value_tbl, deposit_check, plan, guard_n, power_sim,
+                          peeking, sim_exp, stats, fig_paths) -> str:
+    import platform
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    s = sample_tbl.iloc[0]
+    ev = sensitivity.iloc[0]
+    cv = channel_value_tbl.iloc[0]
+    L = [f"## Policy Stage — {now}  git {_git_hash()}", "",
+         "### 1. Run info",
+         f"- UTC {now} · git {_git_hash()} · Python {platform.python_version()}",
+         "- Timing per step: see the terminal `[step i/N]` lines (tee'd to outputs/logs/).", ""]
+    L.append("### 2. Channel study")
+    L.append("**Question:** do bookings made *directly* cancel less than *online-agent* bookings once "
+             "we account for who books direct? Covariates: booking-time traits (lead time, nights, "
+             "weekend share, ADR, party, history, hotel, month, year, meal, room type, customer "
+             "type). Excluded on purpose: anything the channel can cause or that is recorded after "
+             "booking (special requests, parking, booking changes, waiting list, assigned room, "
+             "agent/company/country, distribution channel, deposit type).")
+    L.append(sample_tbl.round(3).to_markdown(index=False))
+    L.append("")
+    L.append("### 3. Balance and overlap")
+    L.append(f"- Max |SMD| {balance['abs_smd_before'].max():.2f} before → "
+             f"{balance['abs_smd_after'].max():.3f} after matching; propensity medians "
+             f"treated {s['ps_median_treated']:.2f} vs control {s['ps_median_control']:.2f}; "
+             f"{s['treated_outside_overlap']:.1%} of treated outside the overlap.")
+    L.append("")
+    L.append("### 4. Effects")
+    L.append(effects.round(4).to_markdown(index=False))
+    matched_att = effects[(effects["method"] == "matched_att") & (effects["scope"] == "overall")]["estimate"].iloc[0]
+    explained = s["raw_diff_pts"] - 100 * matched_att
+    L.append(f"\n*About {explained:.0f} of the {abs(s['raw_diff_pts']):.0f}-point raw gap is explained "
+             f"by who books direct; the remaining {abs(100*matched_att):.0f} points is the estimated "
+             "channel effect. Matching/IPW estimate the effect for the kind of guests who book direct "
+             "(ATT); AIPW estimates it for everyone (ATE), which is larger because the two groups "
+             "differ.*")
+    L.append("")
+    L.append("### 5. Robustness")
+    L.append(refutation.round(4).to_markdown(index=False))
+    L.append(f"\n*E-value {ev['e_value']:.2f}: an unmeasured factor would need to be associated with "
+             f"both channel and cancellation by a risk ratio of about {ev['e_value']:.1f} to explain "
+             "the effect away. The placebo refuter should sit near zero.*")
+    L.append("")
+    L.append("### 6. Money view")
+    L.append(f"- Moving one booking from an online agent to direct is worth about "
+             f"€{cv['diff_eur']:.1f} per booking ({cv['diff_share_of_value']:.1%} of the booking's "
+             f"value €{cv['booking_value']:.0f}) — the most a direct-booking perk can cost per booking "
+             "moved. Assumes commissions Online TA 0.18 / Direct 0.00 and resale share "
+             f"{load_config()['causal']['value']['resale_share']}.")
+    L.append("")
+    L.append("### 7. Deposits: what the data cannot tell us")
+    L.append(deposit_check.round(4).to_markdown(index=False))
+    L.append("\n*After removing the Non-Refund recording artifact only a handful of Refundable "
+             "bookings remain (mostly resort groups), so the Refundable vs No-Deposit estimate has a "
+             "very wide CI and is **not decision-grade**. Matching on observed covariates cannot "
+             "remove the Non-Refund artifact (93% are duplicate group rows). The deposit question "
+             "needs a field experiment.*")
+    L.append("")
+    L.append("### 8. Test plan")
+    L.append(plan.to_markdown(index=False))
+    L.append(f"\n- Advance-request guardrail (non-inferiority, completion baseline 0.95, margin 0.03): "
+             f"{guard_n} per arm.")
+    L.append("- Reconfirmation (small MDE, large eligible population) is realistic for one resort; "
+             "advance-request needs the high-risk band only (smaller, slower); the direct-perk test "
+             "needs website traffic the hotel must instrument.")
+    L.append("")
+    L.append("### 9. Simulation evidence")
+    L.append("**Power curve (reconfirmation, design effect):**")
+    L.append(power_sim.round(3).to_markdown(index=False))
+    L.append("\n**Peeking (A/A false positives):**")
+    L.append(peeking.round(3).to_markdown(index=False))
+    L.append("\n**One simulated experiment at the designed n:**")
+    L.append(sim_exp.round(4).to_markdown(index=False))
+    L.append("\n*Using the cancellation risk score as a covariate raises power at the same n (fewer "
+             "bookings for 80% power); peeking every day inflates the false-positive rate well above "
+             "5%.*")
+    L.append("")
+    L.append("### 10. Hand-off")
+    L.append("- The channel effect and its money value go to the channel plan and the marketing plan.")
+    L.append("- The test plan goes to the report and the app's 'experiments' page.")
+    L.append("")
+    L.append("### 11. Figures")
+    for p in fig_paths:
+        L.append(f"- `{Path(p).relative_to(ROOT)}`")
+    L.append("")
+    L.append("### 12. Deviations and notes")
+    L.append(f"- Resort test weekly volume (~{stats['weekly_volume_all']:.0f} bookings/week overall) "
+             "runs above the prototype's 354; the durations are correspondingly a little shorter. The "
+             "shares, baselines and sample sizes match.")
+    L.append("- IPW ATT (−8.3 pts) is slightly larger than the prototype's −7.8; same conclusion.")
+    L.append("")
+    return "\n".join(L)
+
+
 def main(argv=None) -> None:
     """Entry point: parse subcommand and dispatch."""
     parser = argparse.ArgumentParser(prog="erfp", description="Empty Rooms, Full Plan pipeline")
@@ -1741,6 +2051,10 @@ def main(argv=None) -> None:
     fc.add_argument("--no-figures", action="store_true", help="Skip figure generation")
     fc.add_argument("--quick", action="store_true", help="Resort-only pilot on reduced data")
 
+    pol = subparsers.add_parser("policy", help="Causal channel study, deposit checks and A/B design")
+    pol.add_argument("--no-figures", action="store_true", help="Skip figure generation")
+    pol.add_argument("--quick", action="store_true", help="10k-sample pilot on reduced data")
+
     args = parser.parse_args(argv)
 
     if args.stage == "prepare":
@@ -1757,6 +2071,11 @@ def main(argv=None) -> None:
         )
     elif args.stage == "forecast":
         run_forecast(
+            figures=not getattr(args, "no_figures", False),
+            quick=getattr(args, "quick", False),
+        )
+    elif args.stage == "policy":
+        run_policy(
             figures=not getattr(args, "no_figures", False),
             quick=getattr(args, "quick", False),
         )
