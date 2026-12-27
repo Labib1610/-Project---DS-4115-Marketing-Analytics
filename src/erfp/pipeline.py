@@ -2199,18 +2199,31 @@ def run_pricing(figures: bool = True, quick: bool = False) -> None:
         save(slack, "pr_capacity_slack")
 
         weekly = PR.baseline_weekly(sample, cfg)
-        est = panel_models[panel_models["scope"] == "overall"].iloc[0]
-        els = ([("estimate", float(est["elasticity"])), ("ci_lo", float(est["lo"])),
-                ("ci_hi", float(est["hi"]))]
-               + [(f"e={e}", float(e)) for e in econ["elasticity_scenarios"]])
-        scenarios = PR.discount_scenarios(weekly, capacity, econ["discounts"], els,
+
+        def hotel_est(hotel):                       # a hotel's own within-week estimate, if negative
+            r = panel_models[panel_models["scope"] == hotel]
+            return r.iloc[0] if len(r) and float(r["elasticity"].iloc[0]) < 0 else None
+
+        assumed = [(f"assumed {e:+.1f}", float(e)) for e in econ["elasticity_scenarios"]]
+        els_by_hotel = {}
+        for h in weekly["hotel"].astype(str).unique():
+            r = hotel_est(h)
+            if r is not None:                        # identified: own estimate + CI, then assumed
+                els_by_hotel[h] = [(f"estimate ({r['elasticity']:.2f})", float(r["elasticity"])),
+                                   (f"CI elastic end ({r['lo']:.2f})", float(r["lo"])),
+                                   (f"CI inelastic end ({r['hi']:.2f})", float(r["hi"]))] + assumed
+            else:                                    # not identified: assumed scenarios only
+                els_by_hotel[h] = list(assumed)
+        scenarios = PR.discount_scenarios(weekly, capacity, econ["discounts"], els_by_hotel,
                                           econ["cost_share_of_adr"])
         save(scenarios, "pr_discount_scenarios")
 
+        resort = hotel_est("Resort Hotel")           # packages use the Resort's own estimate
+        pkg_e = float(resort["elasticity"]) if resort is not None else -0.64
         pkg = pd.concat([PR.package_vs_discount(econ["package"]["value_share"],
                                                 econ["package"]["cost_share_of_value"],
                                                 econ["cost_share_of_adr"], e)
-                         for e in [float(est["elasticity"]), -1.5]], ignore_index=True)
+                         for e in [pkg_e, -1.5]], ignore_index=True)
         save(pkg, "pr_package_vs_discount")
 
     # --- 7. Pricing rules ---

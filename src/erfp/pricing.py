@@ -271,15 +271,19 @@ def baseline_weekly(sample: pd.DataFrame, cfg: dict) -> pd.DataFrame:
 def discount_scenarios(weekly: pd.DataFrame, capacity: dict, discounts, elasticities,
                        cost_share: float) -> pd.DataFrame:
     """Per hotel x season x discount x elasticity: room-nights after = min(Q (1-d)^e, capacity
-    room-nights); revenue and profit change vs no discount (profit per room-night = ADR(1-d) - c ADR0)."""
+    room-nights); revenue and profit change vs no discount (profit per room-night = ADR(1-d) - c ADR0).
+
+    `elasticities` is either a flat list of (label, value) applied to every hotel, or a dict mapping
+    each hotel to its own list (so each hotel uses its own within-week estimate and CI)."""
     rows = []
     for _, w in weekly.iterrows():
         h = str(w["hotel"])
         cap_rn = capacity[h] * 7
         q0, adr0 = float(w["Q"]), float(w["adr"])
         rev0, prof0 = q0 * adr0, q0 * adr0 * (1 - cost_share)
+        hotel_els = elasticities[h] if isinstance(elasticities, dict) else elasticities
         for d in discounts:
-            for label, e in elasticities:
+            for label, e in hotel_els:
                 q_raw = q0 * (1 - d) ** e
                 q = min(q_raw, cap_rn)
                 rev = q * adr0 * (1 - d)
