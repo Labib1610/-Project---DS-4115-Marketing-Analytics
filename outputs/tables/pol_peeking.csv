@@ -1,0 +1,5 @@
+looks,false_positive_rate
+1,0.05
+5,0.166
+10,0.201
+30,0.289

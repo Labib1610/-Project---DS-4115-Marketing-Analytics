@@ -1,0 +1,2 @@
+n,n_treated,n_control,raw_direct_rate,raw_agent_rate,raw_diff_pts,ps_median_treated,ps_median_control,treated_outside_overlap
+63285,11764,51521,0.14688881332879972,0.3535063372217154,-20.66175238929157,0.2810288608462556,0.1176076761666305,0.0016150969058143488

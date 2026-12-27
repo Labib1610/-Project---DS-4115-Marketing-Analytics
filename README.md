@@ -19,8 +19,8 @@ The motivating case is Bangladesh's seasonal beach resorts, such as those in Cox
 | Data preparation, KPIs, EDA | `python -m erfp prepare` | Clean table, nightly occupancy, capacity, KPI tables, Sheets exports, EDA figures | done |
 | Segmentation and package rules | `python -m erfp segment` | Guest segments (RFM, K-Means), add-on packages (Apriori, FP-Growth) | done |
 | Cancellation model | `python -m erfp model` | Calibrated risk scores, reasons, risk bands with actions, leakage audit, money comparison, lite model | done |
-| Demand forecast | — | Nightly occupancy and monthly cancellation-rate forecast | next |
-| Policy tests | — | A/B test design; causal deposit study | planned |
+| Demand forecast | `python -m erfp forecast` | Rooms on the books by lead time, booking curves, pickup and time-series forecasts, monthly cancellation-rate forecast, seasonal recalibration, weekly demand and 13-week forward forecast | done |
+| Policy tests | — | A/B test design; causal deposit study | next |
 | Price elasticity | — | Elasticity by season and segment | planned |
 | Channel plan | — | Overbooking and channel plan (PuLP) | planned |
 | Dashboard and app | — | Tableau Public story; Streamlit "upload your bookings" app | planned |
@@ -38,6 +38,8 @@ The motivating case is Bangladesh's seasonal beach resorts, such as those in Cox
 | Class imbalance (class weights, SMOTE) and probability calibration | `model` · `model.py` |
 | Model explanation (SHAP) | `model` · `model.py` |
 | Decision analysis: money value of predictions, sensitivity, bootstrap | `model` · `decision.py` |
+| Hotel demand forecasting: on-the-books, booking curves, pickup methods, pickup regression | `forecast` · `forecast.py` |
+| Time-series forecasting (seasonal naive, Holt-Winters, SARIMAX with Fourier terms, Prophet) and rolling-origin evaluation | `forecast` · `forecast.py` |
 
 ## Headline results so far
 
@@ -64,6 +66,18 @@ All numbers come from `outputs/summary.md`.
 - **Lite model** (9 booking-log fields, works in any currency): AUC 0.698. It keeps 82% of the full model's money value.
 - **Known limitation:** at the resort, summer cancellations are under-predicted (27.5% predicted vs 35.1% actual), because calibration was fitted on winter months. The forecast stage corrects this.
 
+**Demand forecast** (test period Apr–Aug 2017)
+- **Booking curves:** in peak season the resort already holds 79% of its final rooms 90 days before arrival; in off-season only 31%.
+- **Best method at every lead time** (chosen on validation): a pickup regression on rooms already booked plus last year's same night.
+  - Resort: off by 3.7, 5.5 and 6.1 rooms per night at 7, 30 and 90 days ahead (184 rooms).
+  - City: off by 3.9, 7.5 and 8.7 rooms (224 rooms).
+  - Last year's same night alone is off by 8.0 (resort) and 14.1 (city).
+- **Classical time-series models are unstable** with under 2 years of history: SARIMAX and Prophet missed by up to 82 and 28 rooms per night.
+- **Monthly cancellation rate:** last month's rate is the most reliable predictor across 12 rolling starting points.
+- **Seasonal recalibration** shifts the model's probabilities to that forecast rate (method chosen without looking at test months).
+  - It roughly halves the resort's error in expected cancelled rooms per night (21.3 → 10.6, bias −21 → −7).
+  - It makes the city worse (13.4 → 21.8), because the city model was already calibrated.
+
 Data notes:
 - `deposit_type = Non Refund` cancels 99%. This is a recording artifact in the source data, not an effect of deposits: 93% of these rows are duplicates and most are group bookings.
 - The money values are in EUR, the dataset's currency.
@@ -88,19 +102,21 @@ Data notes:
 │   ├── rules.py           # booking baskets, Apriori / FP-Growth, package rules
 │   ├── model.py           # cancellation models: tuning, calibration, leakage audit, explanations
 │   ├── decision.py        # money value of acting on predictions: thresholds, sensitivity, bootstrap
+│   ├── forecast.py        # on-the-books, booking curves, pickup and time-series forecasts, cancel-rate forecast, recalibration
 │   ├── viz.py             # plot style and figures
 │   ├── pipeline.py        # stages and the summary report
 │   └── __main__.py        # `python -m erfp <stage>`
-├── notebooks/             # 01 data & KPIs · 02 segments & packages · 03 cancellation model
-├── tests/                 # pytest checks (prepare, segment, model)
+├── notebooks/             # 01 data & KPIs · 02 segments & packages · 03 cancellation model · 04 demand forecast
+├── tests/                 # pytest checks (prepare, segment, model, forecast)
 ├── data/raw/              # raw CSV (git-ignored) + MANIFEST.json
 ├── data/processed/        # parquet files (git-ignored, re-created by the pipeline)
 ├── outputs/
 │   ├── tables/            # CSV tables (one set per stage)
-│   ├── figures/           # PNG figures: eda_*, sheets_*, seg_*, rules_*, model_*
+│   ├── figures/           # PNG figures: eda_*, sheets_*, seg_*, rules_*, model_*, fc_*
 │   ├── sheets/            # CSVs for Google Sheets
 │   ├── models/            # trained models (.joblib git-ignored; _meta.json kept)
 │   ├── templates/         # booking_log_template.csv for hotels without booking software
+│   ├── logs/              # full-run logs (git-ignored)
 │   └── summary.md         # auto-generated report, one section per stage
 └── sheets/                # Google Sheets workbook exported as .xlsx
 ```
@@ -122,14 +138,21 @@ Stages run in order, because each one reads the previous stage's output.
 python -m erfp prepare             # download → clean → occupancy → KPIs → figures → summary
 python -m erfp segment             # segments and package rules
 python -m erfp model               # cancellation models, leakage audit, money view, lite model
+python -m erfp forecast            # on-the-books, demand and cancellation-rate forecasts
 pytest                             # all checks
 ```
 
 Options:
 - `--no-figures` skips the plots.
-- `python -m erfp model --quick` does a fast smoke run with small tuning grids.
+- `--quick` (model, forecast) does a fast pilot run on reduced settings and writes separate `_quick` files.
 
-The full run takes about 2 minutes on a laptop.
+To run a stage and keep a log of its live progress:
+
+```bash
+set -o pipefail && mkdir -p outputs/logs && PYTHONUNBUFFERED=1 python -m erfp forecast 2>&1 | tee "outputs/logs/forecast_$(date +%Y%m%d_%H%M).log"
+```
+
+All four stages take about 3–5 minutes on a laptop.
 
 ## Booking-log template
 

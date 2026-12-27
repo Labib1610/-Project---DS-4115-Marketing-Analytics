@@ -648,3 +648,116 @@ Share of final rooms already on the books rises as the night approaches; the res
 - SARIMAX is unstable with under two years of daily history: its resort test MAE differs across machines (22.5 on one, 17.0 on another), which is further evidence of the short-history problem; Prophet also warns its yearly seasonality is weakly identified.
 
 <!-- /stage:forecast -->
+
+<!-- stage:policy -->
+## Policy Stage — 2026-12-27T16:34:48+00:00  git 0c4ba95
+
+### 1. Run info
+- UTC 2026-12-27T16:34:48+00:00 · git 0c4ba95 · Python 3.12.3
+- Timing per step: see the terminal `[step i/N]` lines (tee'd to outputs/logs/).
+
+### 2. Channel study
+**Question:** do bookings made *directly* cancel less than *online-agent* bookings once we account for who books direct? Covariates: booking-time traits (lead time, nights, weekend share, ADR, party, history, hotel, month, year, meal, room type, customer type). Excluded on purpose: anything the channel can cause or that is recorded after booking (special requests, parking, booking changes, waiting list, assigned room, agent/company/country, distribution channel, deposit type).
+|     n |   n_treated |   n_control |   raw_direct_rate |   raw_agent_rate |   raw_diff_pts |   ps_median_treated |   ps_median_control |   treated_outside_overlap |
+|------:|------------:|------------:|------------------:|-----------------:|---------------:|--------------------:|--------------------:|--------------------------:|
+| 63285 |       11764 |       51521 |             0.147 |            0.354 |        -20.662 |               0.281 |               0.118 |                     0.002 |
+
+### 3. Balance and overlap
+- Max |SMD| 0.67 before → 0.035 after matching; propensity medians treated 0.28 vs control 0.12; 0.2% of treated outside the overlap.
+
+### 4. Effects
+| method      | scope        |   estimate |       lo |       hi |     n |
+|:------------|:-------------|-----------:|---------:|---------:|------:|
+| raw_diff    | overall      |    -0.2066 | nan      | nan      | 63285 |
+| matched_att | overall      |    -0.0873 |  -0.0965 |  -0.0784 | 11748 |
+| ipw_att     | overall      |    -0.0829 |  -0.0902 |  -0.0736 | 63285 |
+| aipw_ate    | overall      |    -0.145  |  -0.1568 |  -0.1344 | 63285 |
+| matched_att | City Hotel   |    -0.1043 |  -0.1187 |  -0.0903 |  5525 |
+| matched_att | Resort Hotel |    -0.0723 |  -0.0848 |  -0.0605 |  6223 |
+
+*About -12 of the 21-point raw gap is explained by who books direct; the remaining 9 points is the estimated channel effect. Matching/IPW estimate the effect for the kind of guests who book direct (ATT); AIPW estimates it for everyone (ATE), which is larger because the two groups differ.*
+
+### 5. Robustness
+| refuter                   |   new_effect |   p_value |   estimate |
+|:--------------------------|-------------:|----------:|-----------:|
+| estimate                  |      -0.0939 |  nan      |    -0.0939 |
+| placebo_treatment_refuter |       0.1374 |    0      |    -0.0939 |
+| random_common_cause       |      -0.0939 |    0.1587 |    -0.0939 |
+| data_subset_refuter       |      -0.0944 |    0.4497 |    -0.0939 |
+
+*E-value 2.57: an unmeasured factor would need to be associated with both channel and cancellation by a risk ratio of about 2.6 to explain the effect away. The placebo refuter should sit near zero.*
+
+### 6. Money view
+- Moving one booking from an online agent to direct is worth about €98.2 per booking (21.2% of the booking's value €464) — the most a direct-booking perk can cost per booking moved. Assumes commissions Online TA 0.18 / Direct 0.00 and resale share 0.3.
+
+### 7. Deposits: what the data cannot tell us
+| comparison         | treatment   |   n_treated |   n_control |   raw_diff |   matched_att |     lo |     hi | decision_grade   |
+|:-------------------|:------------|------------:|------------:|-----------:|--------------:|-------:|-------:|:-----------------|
+| refundable_vs_none | Refundable  |         107 |       86084 |    -0.0242 |        0.1589 | 0.0699 | 0.2386 | False            |
+| nonrefund_vs_none  | Non Refund  |        1037 |       86084 |     0.6798 |        0.498  | 0.4671 | 0.5304 | True             |
+
+*After removing the Non-Refund recording artifact only a handful of Refundable bookings remain (mostly resort groups), so the Refundable vs No-Deposit estimate has a very wide CI and is **not decision-grade**. Matching on observed covariates cannot remove the Non-Refund artifact (93% are duplicate group rows). The deposit question needs a field experiment.*
+
+### 8. Test plan
+| test            | unit            | population            | primary                   | guardrail                                                                        |   baseline |   relative_effect |   target_rate |   n_per_arm |   weeks_184 |   weeks_100 |   money_per_week_eur |
+|:----------------|:----------------|:----------------------|:--------------------------|:---------------------------------------------------------------------------------|-----------:|------------------:|--------------:|------------:|------------:|------------:|---------------------:|
+| reconfirmation  | booking         | risk band medium+high | is_canceled               | complaints or opt-outs per 1,000 messages (track, no power target)               |     0.6916 |              0.05 |        0.6571 |        2881 |        41.7 |        76.7 |                 2267 |
+| reconfirmation  | booking         | risk band medium+high | is_canceled               | complaints or opt-outs per 1,000 messages (track, no power target)               |     0.6916 |              0.1  |        0.6225 |         738 |        10.7 |        19.6 |                 4534 |
+| reconfirmation  | booking         | risk band medium+high | is_canceled               | complaints or opt-outs per 1,000 messages (track, no power target)               |     0.6916 |              0.15 |        0.5879 |         335 |         4.8 |         8.9 |                 6800 |
+| advance_request | booking         | risk band high        | is_canceled               | booking completion rate (non-inferiority margin 3 points, ASSUMED baseline 0.95) |     0.7262 |              0.1  |        0.6535 |         635 |        11.2 |        20.7 |                 3890 |
+| advance_request | booking         | risk band high        | is_canceled               | booking completion rate (non-inferiority margin 3 points, ASSUMED baseline 0.95) |     0.7262 |              0.2  |        0.5809 |         167 |         3   |         5.4 |                 7779 |
+| advance_request | booking         | risk band high        | is_canceled               | booking completion rate (non-inferiority margin 3 points, ASSUMED baseline 0.95) |     0.7262 |              0.3  |        0.5083 |          77 |         1.4 |         2.5 |                11669 |
+| direct_perk     | website visitor | all website visitors  | direct booking conversion | average booking value (must not fall)                                            |     0.02   |              0.1  |        0.018  |       73098 |        73.1 |       134.5 |                  393 |
+| direct_perk     | website visitor | all website visitors  | direct booking conversion | average booking value (must not fall)                                            |     0.02   |              0.2  |        0.016  |       17290 |        17.3 |        31.8 |                  786 |
+| direct_perk     | website visitor | all website visitors  | direct booking conversion | average booking value (must not fall)                                            |     0.02   |              0.3  |        0.014  |        7231 |         7.2 |        13.3 |                 1179 |
+
+- Advance-request guardrail (non-inferiority, completion baseline 0.95, margin 0.03): 653 per arm.
+- Reconfirmation (small MDE, large eligible population) is realistic for one resort; advance-request needs the high-risk band only (smaller, slower); the direct-perk test needs website traffic the hotel must instrument.
+
+### 9. Simulation evidence
+**Power curve (reconfirmation, design effect):**
+|   n_per_arm |   multiplier |   power_plain |   power_adjusted |
+|------------:|-------------:|--------------:|-----------------:|
+|         443 |          0.6 |         0.58  |            0.634 |
+|         517 |          0.7 |         0.645 |            0.684 |
+|         590 |          0.8 |         0.675 |            0.718 |
+|         664 |          0.9 |         0.742 |            0.771 |
+|         738 |          1   |         0.802 |            0.843 |
+|         886 |          1.2 |         0.875 |            0.901 |
+
+**Peeking (A/A false positives):**
+|   looks |   false_positive_rate |
+|--------:|----------------------:|
+|       1 |                 0.05  |
+|       5 |                 0.166 |
+|      10 |                 0.201 |
+|      30 |                 0.289 |
+
+**One simulated experiment at the designed n:**
+| analysis   |   control_rate |   treatment_rate |   effect |      lo |      hi |   p_value | adjusted   |
+|:-----------|---------------:|-----------------:|---------:|--------:|--------:|----------:|:-----------|
+| plain      |         0.6965 |           0.6179 |  -0.0786 | -0.1269 | -0.0303 |    0.0015 | False      |
+| adjusted   |         0.6965 |           0.6179 |  -0.0802 | -0.1274 | -0.0331 |    0.0009 | True       |
+
+*Using the cancellation risk score as a covariate raises power at the same n (fewer bookings for 80% power); peeking every day inflates the false-positive rate well above 5%.*
+
+### 10. Hand-off
+- The channel effect and its money value go to the channel plan and the marketing plan.
+- The test plan goes to the report and the app's 'experiments' page.
+
+### 11. Figures
+- `outputs/figures/pol_01_channel_effects.png`
+- `outputs/figures/pol_02_balance.png`
+- `outputs/figures/pol_03_propensity_overlap.png`
+- `outputs/figures/pol_04_refutation.png`
+- `outputs/figures/pol_05_power_curves.png`
+- `outputs/figures/pol_06_test_durations.png`
+- `outputs/figures/pol_07_peeking.png`
+- `outputs/figures/pol_08_simulated_experiment.png`
+- `outputs/figures/pol_09_deposit_evidence.png`
+
+### 12. Deviations and notes
+- Resort test weekly volume (~402 bookings/week overall) runs above the prototype's 354; the durations are correspondingly a little shorter. The shares, baselines and sample sizes match.
+- IPW ATT (−8.3 pts) is slightly larger than the prototype's −7.8; same conclusion.
+
+<!-- /stage:policy -->

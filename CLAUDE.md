@@ -63,17 +63,21 @@ This is the only instruction file for this repository. Part A holds the standing
 │   ├── model.py         # cancellation models: training, tuning, calibration, leakage audit, explanations
 │   ├── decision.py      # money value of acting on predictions: thresholds, sensitivity, bootstrap
 │   ├── forecast.py      # on-the-books, booking curves, pickup and time-series forecasts, cancel-rate forecast, recalibration
+│   ├── causal.py        # observational effects: propensity scores, matching, weighting, balance, refutation, sensitivity
+│   ├── experiment.py    # A/B test design: power, duration, simulation, peeking, analysis
 │   └── pipeline.py
 ├── notebooks/
 │   ├── 01_data_kpis_eda.ipynb
 │   ├── 02_segments_and_packages.ipynb
 │   ├── 03_cancellation_model.ipynb
-│   └── 04_demand_forecast.ipynb
+│   ├── 04_demand_forecast.ipynb
+│   └── 05_policy_tests.ipynb
 ├── tests/
 │   ├── test_prepare.py
 │   ├── test_segment.py
 │   ├── test_model.py
-│   └── test_forecast.py
+│   ├── test_forecast.py
+│   └── test_policy.py
 ├── data/
 │   ├── raw/             hotel_bookings.csv (ignored), MANIFEST.json, .gitkeep
 │   └── processed/       bookings_clean.parquet, occupancy_nightly.parquet, segments.parquet, predictions.parquet,
@@ -85,7 +89,8 @@ This is the only instruction file for this repository. Part A holds the standing
 │   │                             segment_by_hotel, package_segments
 │   │                    model:   model_* tables (see the model stage)
 │   │                    forecast: fc_* tables (see the forecast stage)
-│   ├── figures/         eda_01…eda_13, sheets_*, seg_01…seg_06, rules_01…rules_03, model_01…model_12, fc_01…fc_08 (.png)
+│   │                    policy:  pol_* tables (see the policy stage)
+│   ├── figures/         eda_01…eda_13, sheets_*, seg_01…seg_06, rules_01…rules_03, model_01…model_12, fc_01…fc_08, pol_01…pol_09 (.png)
 │   ├── sheets/          kpi_monthly.csv, occupancy_monthly.csv, channel_assumptions.csv,
 │   │                    capacity.csv, kpi_check.csv
 │   ├── templates/       booking_log_template.csv (for hotels without booking software)
@@ -104,6 +109,7 @@ python -m erfp prepare [--force-download] [--no-figures]
 python -m erfp segment [--no-figures]
 python -m erfp model [--no-figures] [--quick]
 python -m erfp forecast [--no-figures] [--quick]
+python -m erfp policy [--no-figures] [--quick]
 pytest
 jupyter nbconvert --to notebook --execute --inplace notebooks/<notebook>.ipynb
 ```
@@ -121,6 +127,7 @@ set -o pipefail && mkdir -p outputs/logs && PYTHONUNBUFFERED=1 python -m erfp <s
 - `prepare` (data preparation, KPIs, EDA): done and verified — 119,208 clean rows; capacity 184 / 224; Google Sheets KPI check all OK. Do not change its outputs unless Part B asks.
 - `segment` (guest segmentation and package rules): done — k = 5 (mean seed ARI 0.998); five behaviour-based segments (early-planning long stays, weekday short stays, weekend breaks, last-minute direct & corporate, family holidays); 3 packages (one per upsell item: half board, parking, high requests); Apriori = FP-Growth; `segments.parquet` 119,208 rows; Resort-only profiles and revenue shares (sum to 1). Season bug fixed (YAML `off` quoted; config rejects boolean keys). Do not change its outputs unless Part B asks.
 - `model` (cancellation model): done — honest test AUC rate table 0.683 / logreg 0.835 / random forest 0.837 / LightGBM 0.843. Leakage audit: random split +0.054 vs honest and +0.050 vs honest_dedup (main leak is time, not duplicates; duplicates also lift the honest score, 0.844 vs 0.795); with country +0.041; target leak 1.00. Money view (assumed recovery 0.30, friction 0.15): AUC ranking did not predict money ranking — LightGBM's significantly higher AUC earned no more than logreg (+€16.7k for logreg, CI includes 0); logreg vs random forest differ by €34.6k at near-equal AUC. Final model = random forest (clear validation winner, 87% of resamples); the ranking flipped on test because the winter validation window does not represent summer. Resort risk bands low/medium/high cancel 17% / 54% / 73%. Lite model (rate_index, currency-free; advance_paid excluded) calibrated AUC 0.698, keeps 82% of the full model's value. Resort summer under-prediction (27.5% predicted vs 35.1% actual) is a known gap for the forecast stage. `predictions.parquet` 119,208 rows; 77 tests pass. Do not change its outputs unless Part B asks.
+- `forecast` (demand forecast): done — on-the-books rebuilt per night and lead (otb_0 == final). Booking curves: Resort holds 79% of final rooms 90 days out in peak season vs 31% off-season. Selected method on valid = pickup_regression (8 of 10 hotel × lead cells). Test MAE rooms/night, pickup_regression: Resort 3.7 / 5.5 / 6.1 and City 3.9 / 7.5 / 8.7 at leads 7 / 30 / 90; seasonal_naive Resort 8.0, City 14.1. Time-series models unstable with < 2 years of history (Holt-Winters ≈ 11–13; SARIMAX and Prophet up to 82 / 28; SARIMAX differs across machines). Monthly cancel-rate forecast: last_month is the steady winner on non-test origins (0.036 / 0.041 / 0.038 train / valid / test months, h = 1); model_mean only scored on test (0.049). Recalibration target chosen on non-test origins = last_month (the earlier seasonal_trend choice was test-informed); weight 1: Resort nightly MAE 21.3 → 10.6, bias −21.1 → −7.2; City 13.4 → 21.8 (worse). Forward 13-week forecast uses Prophet, clipped to capacity (per-hotel choice planned for the app). 91 tests pass. Outputs: `otb.parquet`, `predictions_seasonal.parquet`, `fc_weekly_demand.csv`, `fc_forward_forecast.csv`. Do not change its outputs unless Part B asks.
 
 ## Data facts (verified on the raw file)
 
@@ -141,284 +148,346 @@ set -o pipefail && mkdir -p outputs/logs && PYTHONUNBUFFERED=1 python -m erfp <s
 
 
 
-# Part B — Current task: demand forecast (stage `forecast`)
+
+# Part B — Current task: policy tests (stage `policy`)
 
 Follow Rule 15: build, test, run the **pilot only**, commit, then hand over the full-run command. When finished, reply with the report in B12.
 
 ## B1. Goal
 
-A resort manager needs to know, weeks ahead, **how many rooms will actually be occupied** and **how many booked rooms will cancel**. This stage answers both questions with the Week 7 techniques (time series and forecasting). It also fixes the known gap from the model stage: resort cancellations were under-predicted in summer (27.5% predicted vs 35.1% actual).
+Before a resort changes a policy, it should know two things: **does the policy actually work, and how would we prove it?** This stage answers both with the Week 8–9 techniques (A/B testing and causal inference).
 
-1. **Net demand forecast:** rooms occupied per night (stayed bookings), forecast at several lead times (7–90 days before the night). Methods:
-   - hotel booking-curve methods: pickup and a pickup regression
-   - classical time-series models: Holt-Winters, SARIMAX with Fourier terms, Prophet
-   - simple baselines
-2. **Monthly cancellation-rate forecast** per hotel, evaluated over many rolling origins.
-3. **Seasonal recalibration:** shift the cancellation model's probabilities so that each month's average matches the forecast rate. Then check whether expected cancelled rooms per night get closer to reality.
-4. **Weekly demand table:** input for the channel plan, plus a 13-week forward forecast beyond the data for the app demo.
+1. **Causal channel study (observational).** Do bookings made **directly** cancel less than bookings made through an **online travel agent**, once we account for *who* books direct? This is a lever a hotel controls through direct-booking perks. Methods:
+   - propensity scores, nearest-neighbour matching, inverse-probability weighting and doubly robust (AIPW) estimation
+   - covariate balance checks
+   - DoWhy refutation tests
+   - an E-value sensitivity analysis
+   - Convert the effect into money: the largest perk a hotel can afford to move one booking from an agent to direct.
+2. **What the data cannot tell us about deposits.** Once the "Non Refund" artifact is removed, only 162 "Refundable" bookings remain, 130 of them group bookings at the resort. Show this honestly:
+   - run the same matching on Refundable vs No Deposit, with a wide CI, labelled not decision-grade
+   - show that matching cannot repair the Non Refund recording artifact
+   - conclude that **the deposit question needs a field experiment**, then design it.
+3. **A/B test plan** for three policies a Cox's Bazar resort could trial: reconfirmation messages, advance requests and a direct-booking perk. For each:
+   - unit, population, primary and guardrail metrics
+   - baseline taken from our data
+   - minimum detectable effect and sample size per arm
+   - duration in weeks for our resort (184 rooms) and for a typical 100-room resort
+   - money per week if the effect is real
+4. **Simulation evidence for the design:**
+   - power curves confirmed by simulation
+   - how much the **cancellation risk score makes experiments cheaper** when used as a covariate (regression adjustment)
+   - why **peeking** at results every day inflates false positives
 
-## B2. Key idea: "on the books" (read before coding)
-
-For a target night `n` and a lead time `L` days, **rooms on the books** `otb_L(n)` = bookings covering night `n` that were made at least `L` days before `n` and had **not yet been cancelled** `L` days before `n`.
-
-- The booking date is `arrival_date − lead_time`. Each night of a stay has its own lead: `n − booking_date`.
-- The cancellation date is `reservation_status_date` for cancelled bookings. That column is banned as a *model feature* (`columns.leakage`), but here it is used correctly: we reconstruct what the hotel knew on each past day, counting only cancellations dated on or before the as-of day. Put this reasoning in a code comment and in the summary.
-- A booking cancelled *after* the as-of day still counts as on the books at that day.
-- No-shows (`is_canceled = 1`, status date on or after arrival) count as on the books for every `L ≥ 1`.
-- `final(n)` = stayed rooms on night `n`, which equals `otb_0(n)`. A test asserts this.
-
-The **booking curve** is `otb_L / final` as `L` goes from 90 to 0. **Pickup** is `final − otb_L`: the rooms still to come.
-
-## B3. Setup
+## B2. Setup
 
 1. Append to `requirements.txt`, then install:
 
    ```
-   # ---- demand forecast ----
-   statsmodels>=0.14
-   prophet>=1.1
-   tqdm>=4.66
+   # ---- policy tests ----
+   dowhy>=0.12
    ```
 
-   If `prophet` cannot be imported, the stage must still run. Skip Prophet, log a warning and record it under "Deviations and notes".
+   `statsmodels` is already installed. If `dowhy` cannot be imported, the stage still runs: skip the refuters, log a warning and record it in "Deviations and notes".
 
-2. Add `outputs/logs/.gitkeep`. `*.log` is already git-ignored.
-
-3. Append this block to `config.yaml` exactly. Quote any string YAML could read as a boolean.
+2. Append this block to `config.yaml` exactly. Quote any string YAML could read as a boolean.
 
    ```yaml
-   forecast:
-     leads: [7, 14, 30, 60, 90]        # days before the night when the forecast is made
-     planning_lead: 30                 # lead used for the weekly table that feeds the channel plan
-     last_year_lag_days: 364           # same weekday one year earlier
-     pickup_history_weeks: 8           # additive/multiplicative pickup: last N realized same-weekday nights
-     windows:                          # by target night
-       valid: {fit_end: "2016-12-31", start: "2017-01-01", end: "2017-03-31"}
-       test:  {fit_end: "2017-03-31", start: "2017-04-01", end: "2017-08-31"}
-     clip_to_capacity: true            # forecasts clipped to [0, capacity] per hotel
-     booking_methods: [otb_only, seasonal_naive, additive_pickup, multiplicative_pickup,
-                       seasonal_pickup, pickup_regression]
-     ts_methods: [seasonal_naive, holt_winters, sarimax_fourier, prophet]
-     holt_winters: {trend: "add", damped_trend: true, seasonal: "add", seasonal_periods: 7}
-     sarimax: {order: [1, 0, 1], seasonal_order: [1, 0, 1, 7], fourier_terms: 3, maxiter: 200}
-     prophet: {yearly_seasonality: true, weekly_seasonality: true, daily_seasonality: false,
-               interval_width: 0.8}
-     forward: {start: "2017-09-01", weeks: 13}
+   causal:
+     sample:                          # applied to every causal analysis
+       exclude_duplicates: true       # duplicated rows would shrink CIs artificially
+     channel_study:
+       deposit_types: ["No Deposit"]  # keep the Non Refund artifact out
+       treatment: {column: market_segment, value: "Direct"}
+       control:   {column: market_segment, value: "Online TA"}
+       outcome: is_canceled
+       covariates_numeric: [lead_time, total_nights, weekend_share, adr, adults, children, babies,
+                            is_repeated_guest, previous_cancellations, previous_bookings_not_canceled]
+       log_transform: [lead_time, total_nights, adr]
+       covariates_categorical: [hotel, arrival_month, arrival_date_year, meal, reserved_room_type, customer_type]
+       # Left out on purpose: they can be caused by the channel (mediators) or recorded after booking.
+       excluded_on_purpose: [total_of_special_requests, required_car_parking_spaces, booking_changes,
+                             days_in_waiting_list, assigned_room_type, agent, company, country,
+                             distribution_channel, deposit_type]
+       propensity_model: {C: 1.0, max_iter: 3000}
+       caliper_sd: 0.2                # caliper on the logit of the propensity score, in SDs
+       trim: [0.01, 0.99]             # propensity clipping for weighting estimators
+       smd_threshold: 0.1             # balance target after matching
+       bootstrap: 500
+       by_hotel: true
+       dowhy:
+         estimator: backdoor.propensity_score_weighting
+         refuters: [placebo_treatment_refuter, random_common_cause, data_subset_refuter]
+         simulations: 20
+         subset_fraction: 0.8
+     deposit_check:
+       comparisons:
+         - {name: refundable_vs_none, treatment: "Refundable", control: "No Deposit"}
+         - {name: nonrefund_vs_none,  treatment: "Non Refund", control: "No Deposit"}
+       min_treated_for_decision: 1000   # below this an estimate is reported as "not decision-grade"
+     value:
+       resale_share: 0.30             # ASSUMED share of a cancelled booking's value recovered by resale
+       hotel: "Resort Hotel"          # money view for our resort
 
-   cancel_rate:
-     methods: [model_mean, last_month, seasonal_naive, seasonal_trend]
-     trend_window_months: 3            # seasonal_trend = same month last year x (last 3 months / same 3 months a year earlier)
-     horizons: [1, 3]                  # months between the last fully known month and the target month
-     origins: {start: "2016-09", end: "2017-08"}   # target months evaluated (need 14 months of history)
-     recalibration:
-       method: seasonal_trend          # forecast used as the target monthly mean
-       horizon: 1
-       weights: [0.0, 0.5, 1.0]        # 0 = no change, 1 = full shift to the forecast rate
-       default_weight: 1.0             # decided in advance; all weights are reported
+   experiments:
+     alpha: 0.05
+     power: 0.80
+     hotel: "Resort Hotel"
+     baseline_period: test            # baselines and volumes from the most recent (test) period
+     typical_resort_rooms: 100        # durations also shown for a typical 100-room resort (volume x 100/184)
+     simulations: 1000
+     adjustment_covariate: p_seasonal # risk score used for regression adjustment (from the forecast stage)
+     peeking: {looks: [1, 5, 10, 30], n_per_arm: 1500, simulations: 1000}
+     tests:
+       reconfirmation:
+         unit: booking
+         population: {risk_band: [medium, high]}
+         primary: is_canceled
+         guardrail: "complaints or opt-outs per 1,000 messages (track, no power target)"
+         relative_effects: [0.05, 0.10, 0.15]
+         design_effect: 0.10          # effect used for the main design and the simulated experiment
+       advance_request:
+         unit: booking
+         population: {risk_band: [high]}
+         primary: is_canceled
+         guardrail: "booking completion rate (non-inferiority margin 3 points, ASSUMED baseline 0.95)"
+         guardrail_baseline: 0.95
+         guardrail_margin: 0.03
+         relative_effects: [0.10, 0.20, 0.30]
+         design_effect: 0.20
+       direct_perk:
+         unit: website visitor
+         population: all
+         primary: direct booking conversion
+         guardrail: "average booking value (must not fall)"
+         baseline_conversion: 0.02      # ASSUMED (not in the data)
+         visitors_per_week: 2000        # ASSUMED for a 184-room resort; scaled for 100 rooms
+         relative_effects: [0.10, 0.20, 0.30]
+         design_effect: 0.20
    ```
 
-## B4. `src/erfp/forecast.py` — required public API
-
-All functions are vectorised (Rule 6). The as-of logic must use array operations on the expanded nights, never a Python loop per night.
+## B3. `src/erfp/causal.py` — required public API
 
 ```python
-def on_the_books(df: pd.DataFrame, leads: list[int]) -> pd.DataFrame
-    """Return one row per hotel x night in the occupancy window with final and otb_<L> for every lead."""
+def causal_sample(df, study_cfg: dict) -> pd.DataFrame
+    """Return the analysis sample: de-duplicated, deposit filter, treatment vs control rows only, with T (0/1) and y."""
 
-def booking_curve(otb: pd.DataFrame, leads: list[int], by: list[str]) -> pd.DataFrame
-    """Return mean otb_L / final (and mean pickup) per lead and group (hotel, season)."""
+def covariate_matrix(sample, study_cfg) -> pd.DataFrame
+    """Return the design matrix: log-transformed numerics plus one-hot categoricals (drop_first)."""
 
-def booking_forecasts(otb: pd.DataFrame, lead: int, fit_end, start, end, capacity: dict) -> pd.DataFrame
-    """Return forecasts for target nights in [start, end] made `lead` days ahead, one column per booking method:
-    otb_only            = otb_L
-    seasonal_naive      = final 364 days earlier
-    additive_pickup     = otb_L + mean(final - otb_L) over the last N realized same-weekday nights (realized by the as-of day)
-    multiplicative_pickup = otb_L x sum(final) / sum(otb_L) over the same nights (ratio of sums, never mean of ratios)
-    seasonal_pickup     = otb_L + (final - otb_L) of the same night 364 days earlier
-    pickup_regression   = linear regression of final on otb_L, last-year final and weekday dummies,
-                          fitted on nights <= fit_end that have last-year values
-    Forecasts are clipped to [0, capacity]."""
+def propensity_scores(X, T, cfg) -> np.ndarray
+    """Return P(T=1 | X) from a standardised logistic regression."""
 
-def ts_forecasts(series: pd.Series, fit_end, start, end, methods: list[str]) -> pd.DataFrame
-    """Fit each time-series method on nights <= fit_end and forecast every night in [start, end] (fixed origin).
-    Return point forecasts plus the 80% interval where the method provides one. Log fit time per method."""
+def match_nearest(ps, T, caliper_sd: float) -> pd.DataFrame
+    """1:1 nearest-neighbour matching on logit(ps) with replacement, within the caliper.
+    Return treated index, control index and distance; report unmatched treated units."""
 
-def score(actual, forecast) -> dict
-    """Return MAE, RMSE, WAPE (sum |e| / sum actual), bias (mean e) and n, ignoring nights with missing forecasts."""
+def balance_table(X, T, matched: pd.DataFrame) -> pd.DataFrame
+    """Return the standardised mean difference per covariate before and after matching."""
 
-def monthly_cancel_rates(df, predictions) -> pd.DataFrame
-    """Return per hotel x arrival month: actual cancel rate, bookings, and mean calibrated model probability."""
+def att_matched(y, matched, n_boot: int, seed: int) -> dict
+    """Return ATT (treated minus matched control rate), bootstrap 95% CI over matched pairs, treated and control rates."""
 
-def cancel_rate_forecasts(monthly: pd.DataFrame, horizons, origins, methods, trend_window) -> pd.DataFrame
-    """For every target month and horizon h, forecast the rate using only months <= target - h:
-    model_mean (the model's own monthly average), last_month, seasonal_naive (same month last year),
-    seasonal_trend (last year x recent-trend ratio)."""
+def att_ipw(y, T, ps, trim) -> dict
+    """Return the ATT with odds weights ps/(1-ps) for controls, plus a bootstrap CI."""
 
-def recalibrate(p: np.ndarray, groups: pd.Series, target_by_group: pd.Series, weight: float) -> np.ndarray
-    """Shift probabilities on the logit scale, separately per group, so each group's mean equals
-    mean(p) + weight * (target - mean(p)). Root-find the shift (scipy brentq); ranking within a group is unchanged."""
+def ate_aipw(X, y, T, ps, trim) -> dict
+    """Return the doubly robust ATE (outcome models: logistic regression per arm) plus a bootstrap CI."""
 
-def nightly_cancel_check(df, p: np.ndarray, mask) -> pd.DataFrame
-    """Return per hotel x night: expected cancelled rooms (sum of p over bookings covering the night) and actual."""
+def e_value(rr: float) -> float
+    """Return the E-value for a risk ratio (invert it first if rr < 1)."""
 
-def weekly_demand(forecast_nights: pd.DataFrame, actual: pd.DataFrame, capacity: dict) -> pd.DataFrame
-    """Return per hotel x week (Mon-Sun): forecast and actual room-nights, capacity room-nights, forecast occupancy."""
+def dowhy_refute(sample, X, cfg) -> pd.DataFrame
+    """Build a DoWhy CausalModel (common causes = covariates), estimate with cfg estimator, run the refuters.
+    Return estimate, refuter name, new effect and p-value where provided."""
 
-def forward_forecast(series: pd.Series, start, weeks: int, method: str) -> pd.DataFrame
-    """Return daily and weekly forecasts with 80% intervals beyond the data end (no on-the-books data exists there)."""
+def channel_value(rates: dict, booking_value: float, commission: float, resale_share: float) -> dict
+    """Return expected net revenue per booking for control and treated, and the difference
+    (= the most a perk can cost per booking moved from the agent to direct)."""
 ```
 
 Notes:
-- Capacity comes from the prepare stage's capacity table (184 Resort / 224 City), read through config paths. Do not recompute it.
-- `pickup_regression`: write the fitted coefficients per lead and hotel to a table, so the viva can explain them.
-- Use the method chosen on the **valid** window (lowest MAE per hotel and lead) as the "selected" method, then report test scores for every method. Do not choose on test.
+- Expected net revenue per booking = `(1 − cancel) × V × (1 − commission) + cancel × resale_share × V × (1 − commission)`.
+  - Use the matched control rate for the agent booking.
+  - Use `kpi.commission` for the commissions (Online TA 0.18, Direct 0.00).
+  - `V` = mean `revenue` of the treated resort bookings.
+  - Report the result in EUR and as a share of `V`.
+- **ATT vs ATE:** matching and IPW estimate the effect *for the kind of guests who book direct* (ATT). AIPW estimates it for everyone (ATE). They differ because the groups differ; explain this in one plain sentence.
+- **Deposit checks** use the same functions with `deposit_check.comparisons`, restricted to the same covariates. Label any comparison with fewer than `min_treated_for_decision` treated bookings as "not decision-grade". For Non Refund, say plainly that matching on observed covariates cannot remove a recording artifact.
 
-## B5. The `forecast` stage (in `pipeline.py`, registered as `forecast`)
+## B4. `src/erfp/experiment.py` — required public API
 
-`run_forecast(figures=True, quick=False)` stays short, prints progress per Rule 16, and runs these 10 steps:
+```python
+def population_stats(df, predictions, seasonal, test_cfg, exp_cfg) -> dict
+    """Return weekly volume, baseline rate, mean booking value and adjustment covariate for the test population
+    (resort, baseline period). Weekly volume = population bookings / weeks in the baseline period."""
 
-1. **Load:** clean bookings and capacity (and `predictions.parquet` for the cancellation part). If an input is missing, raise an error naming the stage to run first.
-2. **On the books:**
-   - build `otb.parquet`
-   - assert `otb_0 == final` for every night
-   - build the booking curves by hotel × season
-3. **Booking-method forecasts:** for each lead, on valid and on test. Record the selected method per hotel × lead (from valid).
-4. **Time-series forecasts:** fixed origin, valid and test windows, both hotels (tqdm over hotel × method). Daily series = `final` per night.
-5. **Monthly cancellation rates:** rolling-origin forecasts for every target month in `cancel_rate.origins` and every horizon. Score each method over all origins, and separately over the test months (Apr–Aug 2017).
-6. **Recalibration** for the test-period bookings with `cancel_rate.recalibration`:
-   - Groups are hotel × arrival month.
-   - The target comes from the forecast made `horizon` months ahead.
-   - For each weight, report per hotel: nightly expected-vs-actual cancelled rooms (MAE, bias), Brier and AUC.
-   - Write `predictions_seasonal.parquet` with columns: `booking_id`, `p_cal`, `p_seasonal_w0`, `p_seasonal_w05`, `p_seasonal_w1`, `p_seasonal` (= default weight). Test rows only.
-   - Do **not** modify `predictions.parquet`.
-7. **Weekly demand table:** test weeks, made at `planning_lead` with the selected method.
-8. **Forward forecast:** 13 weeks from 2017-09-01 per hotel. Use the time-series method with the best test MAE among those that give intervals, and say so. On-the-books methods cannot be used there, because the data has no bookings for later arrivals.
-9. **Figures, tables, summary.**
-10. Final line: `STAGE forecast COMPLETE in X.Xs — summary written to outputs/summary.md`.
+def sample_size_two_proportions(p1, rel_effect, alpha, power) -> int
+    """Return n per arm for a two-sided two-proportion test (statsmodels NormalIndPower, Cohen's h)."""
+
+def sample_size_noninferiority(p, margin, alpha, power) -> int
+    """Return n per arm for a one-sided non-inferiority test on a proportion (guardrails)."""
+
+def duration_weeks(n_per_arm, weekly_volume) -> float
+    """Return weeks needed to enrol 2 x n_per_arm units."""
+
+def test_plan(...) -> pd.DataFrame
+    """One row per test x relative effect: unit, population, primary, guardrail, baseline, target rate,
+    n per arm, weeks (184 rooms), weeks (100 rooms), money per week if the effect is real."""
+
+def simulate_power(pool_p, n_per_arm, rel_effect, adjust: bool, sims, seed) -> float
+    """Simulate trials: draw units from pool_p, apply the effect to the treated arm, test with a
+    difference in proportions (adjust=False) or OLS with the risk score as a covariate (adjust=True)."""
+
+def simulate_peeking(pool_p, n_per_arm, looks, sims, seed) -> pd.DataFrame
+    """A/A trials checked at equally spaced looks; return the share declaring significance at any look."""
+
+def analyse_experiment(y, T, covariate=None) -> dict
+    """Return the effect estimate, 95% CI and p-value: difference in proportions, and regression-adjusted
+    if a covariate is given."""
+```
+
+Notes:
+- **Calibrate the simulation pool to reality.** Draw `pool_p` from the population's `p_seasonal` values (forecast stage). Then shift them on the logit scale so their mean equals the population's actual baseline rate (reuse `forecast.recalibrate`). Raw `p_cal` averages about 0.57 in this population, against an actual 0.69, so an unshifted pool would understate power.
+- Money per week if the effect is real = weekly volume × baseline × relative effect × `(1 − resale_share)` × mean booking value, in EUR.
+  - For `direct_perk`: extra direct bookings per week × the channel value difference from B3.
+  - This is a planning figure, not a promise.
+
+## B5. The `policy` stage (in `pipeline.py`, registered as `policy`)
+
+`run_policy(figures=True, quick=False)` stays short, prints progress per Rule 16, and runs these 10 steps:
+
+1. **Load:** clean bookings, `predictions.parquet` and `predictions_seasonal.parquet`. If an input is missing, raise an error naming the stage to run first.
+2. **Channel sample and propensity:** sample size, raw rates, propensity overlap (share of treated with ps > 0.99 or < 0.01).
+3. **Matching and balance:** matched count, SMD table, max |SMD| before and after.
+4. **Effects:** matched ATT, IPW ATT and AIPW ATE, each with a bootstrap CI (tqdm), overall and by hotel. Add the E-value from the matched risk ratio.
+5. **DoWhy:** estimate plus refuters (tqdm over refuters).
+6. **Money view:** channel value per booking moved to direct (resort).
+7. **Deposit checks:** both comparisons, flagged.
+8. **Test plan:** all three tests × relative effects; the guardrail sample size for `advance_request`.
+9. **Simulations:**
+   - power curves for the reconfirmation test, plain vs adjusted, at n = {0.6, 0.7, 0.8, 0.9, 1.0, 1.2} × the analytic n
+   - the peeking A/A study
+   - one simulated reconfirmation experiment at the designed n with the true effect = `design_effect`, analysed both ways
+10. **Figures, tables, summary,** then the final `STAGE policy COMPLETE …` line.
 
 ### `--quick` pilot (must finish in under 60 seconds)
 
-- Resort Hotel only; leads `[7, 30]`
-- Skip Prophet; SARIMAX with `maxiter: 20`
-- Cancel-rate origins limited to 2017-04 … 2017-08; one recalibration weight (the default)
-- Figures skipped
-- Write outputs with a `_quick` suffix (`outputs/tables/fc_*_quick.csv`, no summary section), so a pilot never overwrites full-run results
+- 10,000-row random sample for the channel study
+- 50 bootstrap draws; 3 refuter simulations; 100 power and peeking simulations
+- Figures skipped; outputs written with a `_quick` suffix; no summary section
 
 ### Expected results (from a prototype; investigate, don't force, if yours differ a lot)
 
 | Check | Expected |
 | --- | --- |
-| `otb_0 == final` | exact, every night |
-| Mean stayed rooms per night (whole window) | City ≈ 172, Resort ≈ 151 |
-| Mean on the books, City (lead 7 / 30 / 90) | ≈ 162 / 143 / 97 |
-| Mean on the books, Resort (lead 7 / 30 / 90) | ≈ 138 / 124 / 95 |
-| Test MAE, rooms per night, `pickup_regression`, Resort (lead 7 / 30 / 90) | ≈ 4 / 7 / 7 |
-| Test MAE, `pickup_regression`, City (lead 7 / 30 / 90) | ≈ 5 / 12 / 23 |
-| Test MAE, `seasonal_naive` | Resort ≈ 8, City ≈ 14 (no lead dependence) |
-| Test MAE, `additive_pickup` (8 recent weeks) | ≈ 5 at lead 7, but worse than `otb_only` beyond 30 days: recent weeks are from another season |
-| Test MAE, `multiplicative_pickup` | can explode at long leads; report it, it is a known weakness |
-| Time-series models, fixed origin, test | Holt-Winters ≈ 11–13. SARIMAX and Prophet are unstable with under 2 years of history (prototype: SARIMAX City ≈ 46, Prophet Resort ≈ 28). Prophet warns that yearly seasonality is under-identified; record this |
-| Monthly cancel-rate MAE, test months, h = 1 | model_mean 0.049, last_month 0.038, seasonal_naive 0.050, seasonal_trend 0.034 |
-| Recalibration, weight 1, Resort | nightly MAE 21.3 → ≈ 10, bias −21 → ≈ −2.5 |
-| Recalibration, weight 1, City | nightly MAE 13.4 → ≈ 19 (worse), bias −9.6 → ≈ −1 |
-| Recalibration, weight 0.5 | Resort ≈ 12.6, City ≈ 14.4 |
-| AUC after recalibration | about unchanged (≈ 0.837 → 0.833); only month-level shifts change the ranking across months |
-
-How to read the recalibration result: the fix helps where the seasonal swing is large (the resort) and can add noise where the model was already calibrated (the city). Say this plainly in the summary. The default weight was fixed in advance; the channel plan decides per hotel later.
+| Channel sample (de-duplicated, No Deposit, Direct or Online TA) | 63,285 bookings, 11,764 direct |
+| Raw cancel rates | direct 14.7% vs online agent 35.4% (−20.7 points) |
+| Propensity medians | treated ≈ 0.28, control ≈ 0.12; good overlap |
+| Matching (caliper 0.2 SD) | ≈ 11,748 of 11,764 treated matched |
+| Max \|SMD\| | 0.67 before (lead time) → ≈ 0.03 after |
+| Matched ATT | ≈ −8.7 points (95% CI ≈ −9.7 to −7.8) |
+| IPW ATT | ≈ −7.8 points |
+| AIPW ATE | ≈ −14.5 points (different population: everyone, not direct bookers) |
+| ATT by hotel | Resort ≈ −7.2, City ≈ −10.4 points |
+| E-value | ≈ 2.5 (risk ratio ≈ 0.63) |
+| Refundable vs No Deposit | 162 treated before de-duplication (fewer after), mostly groups; very wide CI; not decision-grade |
+| Resort volume (baseline period) | ≈ 354 bookings per week overall; medium+high bands ≈ 34% → ≈ 122 per week |
+| Reconfirmation baseline (medium+high) | ≈ 0.692 |
+| Reconfirmation n per arm for 5% / 10% / 15% relative | ≈ 2,881 / 738 / 334 → ≈ 47 / 12 / 5 weeks at 184 rooms |
+| Risk-score adjustment | power ≈ 0.78 → ≈ 0.84 at n = 738, i.e. about 10% fewer bookings for 80% power |
+| Peeking (A/A) | 1 look ≈ 4–5%, 10 looks ≈ 20%, 30 looks ≈ 31% false positives |
 
 ## B6. Figures (`outputs/figures/`, via `erfp.viz`)
 
 | File | Content |
 | --- | --- |
-| `fc_01_booking_curves.png` | Share of final rooms already on the books vs days before arrival (90 → 0), per hotel, one line per season |
-| `fc_02_error_by_lead.png` | Test MAE vs lead per booking method, one panel per hotel, `seasonal_naive` as a flat reference line |
-| `fc_03_resort_test_forecast.png` | Resort, Apr–Aug 2017: actual stayed rooms vs `otb_30`, selected method at lead 30, and `seasonal_naive`, with the capacity line |
-| `fc_04_ts_models.png` | Fixed-origin time-series forecasts vs actual per hotel (test window), with 80% intervals where available |
-| `fc_05_cancel_rate_monthly.png` | Actual monthly cancel rate per hotel with h = 1 forecasts (model_mean, seasonal_naive, seasonal_trend) over all origins |
-| `fc_06_recalibration_nightly.png` | Resort test nights: actual cancelled rooms vs expected before and after recalibration (default weight) |
-| `fc_07_weekly_demand.png` | Test weeks: forecast vs actual room-nights per hotel with capacity, i.e. the channel plan's input |
-| `fc_08_forward_forecast.png` | 13-week forward forecast per hotel with 80% interval, the last 12 weeks of actuals, and capacity |
+| `pol_01_channel_effects.png` | Raw difference, matched ATT, IPW ATT and AIPW ATE with 95% CIs (points with error bars), overall and per hotel; zero line |
+| `pol_02_balance.png` | Love plot: \|SMD\| per covariate before vs after matching, with the 0.1 line; readable names, top 20 |
+| `pol_03_propensity_overlap.png` | Propensity distributions, direct vs online agent (before and after matching) |
+| `pol_04_refutation.png` | DoWhy estimate vs each refuter's new effect (the placebo should be about 0) |
+| `pol_05_power_curves.png` | Reconfirmation: analytic power vs n per arm for each relative effect, with simulated points plain vs adjusted |
+| `pol_06_test_durations.png` | Weeks needed per test and relative effect, 184-room vs 100-room resort (grouped bars, log scale if needed) |
+| `pol_07_peeking.png` | False-positive rate vs number of looks, with the 5% line |
+| `pol_08_simulated_experiment.png` | The simulated reconfirmation trial: control vs treatment rates, effect with CI, plain vs adjusted |
+| `pol_09_deposit_evidence.png` | Refundable and Non Refund vs No Deposit: raw vs matched estimates with CIs, labelled "not decision-grade" / "recording artifact" |
 
-## B7. Tables and data
+## B7. Tables
 
 `outputs/tables/`:
-- `fc_booking_curve.csv`
-- `fc_valid_scores.csv`
-- `fc_selected_methods.csv`
-- `fc_test_scores.csv` (hotel × lead × method: MAE, RMSE, WAPE, bias, n)
-- `fc_regression_coefficients.csv`
-- `fc_ts_scores.csv` (with fit seconds)
-- `fc_cancel_rate_forecasts.csv`
-- `fc_cancel_rate_scores.csv`
-- `fc_recalibration.csv`
-- `fc_weekly_demand.csv`
-- `fc_forward_forecast.csv`
+- `pol_channel_sample.csv`
+- `pol_balance.csv`
+- `pol_channel_effects.csv` (method × scope: estimate, CI, n)
+- `pol_sensitivity.csv` (risk ratio, E-value)
+- `pol_refutation.csv`
+- `pol_channel_value.csv`
+- `pol_deposit_check.csv`
+- `pol_test_plan.csv`
+- `pol_power_sim.csv`
+- `pol_peeking.csv`
+- `pol_simulated_experiment.csv`
 
-`data/processed/`:
-- `otb.parquet`
-- `predictions_seasonal.parquet`
+## B8. Summary section (stage `policy`)
 
-## B8. Summary section (stage `forecast`)
-
-Write it with `write_summary_section("forecast", ...)`. Sections:
+Write it with `write_summary_section("policy", ...)`. Sections:
 
 1. Run info and timing per step
-2. **On the books:** what it means; why `reservation_status_date` is allowed here; the `otb_0 == final` check; mean on-the-books by lead
-3. Booking curves (one paragraph: how far ahead each hotel fills)
-4. Booking-method results: selected method per hotel × lead (valid), test score table, one plain sentence on which method to trust at which lead
-5. Time-series results, with the short-history caveat
-6. Monthly cancellation-rate forecast: scores over all origins and test months, by horizon
-7. Recalibration: table per weight × hotel; plain reading (helps the resort, not the city); the default weight
-8. Weekly demand table (test) and forward forecast (method used and why)
-9. Hand-off:
-   - `fc_weekly_demand.csv` and `fc_forward_forecast.csv` go to the channel plan and the app
-   - `predictions_seasonal.parquet` goes to overbooking
-   - the `cancel_rate` forecasts go to the app's "next months" view
-10. Figures (list every file)
-11. Deviations and notes
+2. **Channel study:** question, sample, covariates and why the excluded ones are excluded
+3. Balance and overlap
+4. **Effects:** table; plain reading ("about X of the Y-point raw gap is explained by who books direct; the remaining Z points is the estimated channel effect"); ATT vs ATE sentence; by hotel
+5. Robustness: refuters and E-value in plain words ("an unmeasured factor would need to be associated with both channel and cancellation by a risk ratio of about 2.5 to explain the effect away")
+6. **Money view:** most a perk can cost per booking moved to direct, with the stated assumptions
+7. **Deposits: what the data cannot tell us,** and why this leads to an experiment
+8. **Test plan:** table, durations at 184 and 100 rooms, money per week; which tests are realistic for a single resort
+9. Simulation evidence: power check, the risk-score adjustment saving, peeking
+10. Hand-off:
+    - the channel effect and value go to the channel plan and the marketing plan
+    - the test plan goes to the report and the app's "experiments" page
+11. Figures (list every file)
+12. Deviations and notes
 
 ## B9. Notebook and tests
 
-**`notebooks/04_demand_forecast.ipynb`** displays and explains only, in this order:
-- on the books, then booking curves, then methods by lead, then time-series models, then the cancel-rate forecast, then recalibration, then weekly and forward forecasts
+**`notebooks/05_policy_tests.ipynb`** displays and explains only, in this order:
+- the channel question, then balance, then effects, then robustness, then money, then deposits, then the test plan, then simulations
 
-**Do not execute it** (Rule 15). The user runs it after the full run.
+**Do not execute it** (Rule 15).
 
-**`tests/test_forecast.py`**, on small synthetic data or a sample; total under 30 seconds:
-1. `on_the_books`: a hand-made 4-booking example (one stays, one cancels 10 days before, one cancels after the as-of day, one no-show) gives the expected `otb_L` for L = 0, 7, 14.
-2. `otb_0 == final` on a real-data sample.
-3. Gross bookings on the books (before subtracting cancellations) never increase as L grows. With cancellations subtracted, `otb_L` need not be monotone; say so in a comment.
-4. `seasonal_naive` equals `final` 364 days earlier.
-5. `multiplicative_pickup` uses a ratio of sums: a zero `otb` in history gives no infinity or NaN.
-6. Forecasts are clipped to [0, capacity].
-7. Additive pickup only uses nights realized on or before the as-of day (construct a case where using a future night would change the answer).
-8. `score` matches a hand-computed example (MAE, WAPE, bias).
-9. `cancel_rate_forecasts` with horizon h never uses months later than target − h.
-10. `recalibrate`: weight 0 returns p unchanged; weight 1 makes each group's mean equal the target (±1e-6); the ranking within each group is unchanged; all values lie in (0, 1).
-11. `weekly_demand`: the sum of daily forecasts equals the weekly forecast.
-12. The `--quick` pilot writes only `_quick` files and leaves full-run outputs untouched.
+**`tests/test_policy.py`**, on synthetic data or small samples; total under 30 seconds:
+1. `causal_sample` keeps only treatment and control rows, removes duplicates and applies the deposit filter.
+2. No `excluded_on_purpose` column, and nothing from `columns.leakage`, enters `covariate_matrix`.
+3. Synthetic data with a known effect of −0.10 and confounding by one covariate: the raw difference is biased, and the matched ATT recovers −0.10 ± 0.03.
+4. `match_nearest` respects the caliper and returns only valid indices.
+5. `balance_table`: SMD after ≤ SMD before for the confounder in test 3.
+6. `e_value(0.63)` ≈ 2.55 (± 0.02); `e_value(1)` = 1.
+7. `channel_value` matches a hand calculation.
+8. `sample_size_two_proportions(0.692, 0.10, 0.05, 0.8)` ≈ 738 (± 5).
+9. `duration_weeks(738, 122)` ≈ 12.1.
+10. `simulate_power` with no effect gives a rejection rate ≈ alpha (±0.03 with 1,000 sims).
+11. `simulate_peeking`: false positives with 10 looks > with 1 look.
+12. The pool shift: after recalibration the mean of `pool_p` equals the baseline (±1e-6).
+13. `analyse_experiment` with a covariate returns a CI no wider than without it, on data where the covariate predicts y.
+14. The `--quick` pilot writes only `_quick` files.
 
 ## B10. Commit plan (do not push)
 
-1. `forecast: add config, dependencies and logs folder`
-2. `forecast: add on-the-books and booking curves`
-3. `forecast: add booking-method and time-series forecasts`
-4. `forecast: add cancel-rate forecast and recalibration`
-5. `forecast: add weekly demand and forward forecast`
-6. `forecast: add live progress output (step headers, tqdm)`
-7. `forecast: add figures`
-8. `forecast: add stage, tests, notebook and summary`
+1. `policy: add config and dependency`
+2. `policy: add causal sample, propensity, matching and balance`
+3. `policy: add effect estimators, E-value, refutation and channel value`
+4. `policy: add deposit checks`
+5. `policy: add test plan, power, simulation and peeking`
+6. `policy: add figures`
+7. `policy: add stage, tests, notebook and summary`
 
-Do not update "Completed stages" yet. That happens after the full run has been checked.
+Do not update "Completed stages"; that happens after the full run has been checked.
 
 ## B11. Hand-over
 
-After the pilot is clean and committed, stop. Do not run the full stage or execute the notebook. Print this command for the user, exactly, filled in:
+After the pilot is clean and committed, stop. Do not run the full stage or execute the notebook. Print this command for the user, exactly:
 
 ```bash
-set -o pipefail && mkdir -p outputs/logs && PYTHONUNBUFFERED=1 python -m erfp forecast 2>&1 | tee "outputs/logs/forecast_$(date +%Y%m%d_%H%M).log" \
+set -o pipefail && mkdir -p outputs/logs && PYTHONUNBUFFERED=1 python -m erfp policy 2>&1 | tee "outputs/logs/policy_$(date +%Y%m%d_%H%M).log" \
   && pytest \
-  && jupyter nbconvert --to notebook --execute --inplace notebooks/04_demand_forecast.ipynb
+  && jupyter nbconvert --to notebook --execute --inplace notebooks/05_policy_tests.ipynb
 ```
 
 Also give an estimate of the full-run time based on the pilot timings.
@@ -426,15 +495,14 @@ Also give an estimate of the full-run time based on the pilot timings.
 ## B12. Report (reply with this)
 
 1. `pytest` result and run time.
-2. Pilot result: every step's time, and the pilot numbers (labelled **pilot**, Resort only): mean on the books at leads 7/30, test MAE per booking method at leads 7/30, Holt-Winters and SARIMAX test MAE, cancel-rate MAE per method at h = 1, recalibration MAE and bias at the default weight.
-3. Any differences from the expected values, with causes.
+2. Pilot result (labelled **pilot**, 10k sample): every step's time; raw difference; matched ATT; max |SMD| after; E-value; reconfirmation n per arm at 10%; peeking false positives.
+3. Differences from expected values, with causes.
 4. Commits.
 5. The exact full-run command (B11) and the time estimate.
 
 ### Acceptance checklist (pilot stage)
 
 - [ ] `pytest` passes (all stages, under 2 minutes)
-- [ ] `python -m erfp forecast --quick` runs end to end in under 60 s, prints step headers and tqdm bars, and writes only `_quick` files
-- [ ] `otb_0 == final` asserted in the stage
+- [ ] `python -m erfp policy --quick` runs end to end in under 60 s with step headers and tqdm bars, and writes only `_quick` files
 - [ ] No full run executed; notebook not executed
 - [ ] Full-run command and time estimate handed over
