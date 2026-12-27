@@ -771,10 +771,10 @@ Share of final rooms already on the books rises as the night approaches; the res
 <!-- /stage:policy -->
 
 <!-- stage:pricing -->
-## Pricing Stage — 2026-12-27T18:57:45+00:00  git 264d26e
+## Pricing Stage — 2026-12-27T19:11:20+00:00  git d98dee9
 
 ### 1. Run info
-- UTC 2026-12-27T18:57:45+00:00 · git 264d26e · Python 3.12.3
+- UTC 2026-12-27T19:11:20+00:00 · git d98dee9 · Python 3.12.3
 - Sample: 84,548 bookings (de-duplicated, no Non-Refund, ADR > 0, nights >= 1).
 - Timing per step: see the terminal `[step i/N]` lines (tee'd to outputs/logs/).
 
@@ -800,7 +800,7 @@ Share of final rooms already on the books rises as the night approaches; the res
 | Resort Hotel / peak     | Resort Hotel | peak     |       -0.094 | 0.2   | -0.497 |  0.31  |       242 |        44 |
 | Resort Hotel / shoulder | Resort Hotel | shoulder |       -0.186 | 0.314 | -0.832 |  0.46  |       122 |        27 |
 
-*Comparing room types in the **same hotel and week** (two-way fixed effects: hotel x week and hotel x room type), the Resort elasticity is -0.64 and every Resort season is negative. This measures how bookings shift **between room types** when one is priced higher relative to the others. That substitution is an **upper bound** on what a hotel-wide discount could do, because guests switch room types far more easily than they decide to come at all.*
+*Comparing room types in the **same hotel and week** (two-way fixed effects: hotel x week and hotel x room type), the pooled Resort estimate (-0.64) is clearly negative; by season, off-season is -0.74 (CI includes 0), while peak (-0.09) and shoulder (-0.19) are close to zero and not significant. In those seasons the resort is usually full, so bookings cannot respond to price. This measures how bookings shift **between room types** when one is priced higher relative to the others. That substitution is an **upper bound** on what a hotel-wide discount could do, because guests switch room types far more easily than they decide to come at all.*
 
 *The City elasticity is +0.82 (positive): even within room types, City prices still follow demand, so the City panel is **not identified**.*
 
@@ -821,7 +821,9 @@ Share of final rooms already on the books rises as the night approaches; the res
 | market_segment    | City Hotel   |     nan |        0.369 | 0.359 | -0.343 |  1.08  |       503 |       114 |
 | market_segment    | overall      |     nan |        0.102 | 0.221 | -0.333 |  0.538 |       969 |       114 |
 
-*The Resort estimate is fragile: it moves from about -0.46 to -0.97 as the minimum cell size rises (5 -> 10 -> 20). The next-week-price **placebo is -0.69, not ~0** — leftover room-type trends leak in, so the within-week estimate is **not clean**. The market-segment panel is +0.10 (CI includes 0), still reflecting prices following demand. Reported plainly: these checks mean we cannot pin the elasticity down precisely.*
+*(In the table, the `placebo_next_week` row's `elasticity` column is the **coefficient on next week's price** — a placebo that should be ~0.)*
+
+*The Resort estimate is fragile: it moves from about -0.46 to -0.97 as the minimum cell size rises (5 -> 10 -> 20). The **coefficient on next week's price is -0.69, not ~0** — leftover room-type trends leak in, so the within-week estimate is **not clean**. The market-segment panel is +0.10 (CI includes 0), still reflecting prices following demand. Reported plainly: these checks mean we cannot pin the elasticity down precisely.*
 
 ### 5. Price and cancellation
 - Paying 10% above the going rate for the **same stay** (same hotel x week x room type) raises cancellation by about +0.3 points (coefficient 0.032, SE 0.008). Small, but it supports **rate parity / price matching**: do not let a guest pay well above the going rate, as it slightly raises the chance they cancel.
@@ -851,48 +853,30 @@ Share of final rooms already on the books rises as the night approaches; the res
 | Resort Hotel | shoulder |              0.929 |           0.965 |                0.667 | True    |
 
 **Discount scenarios, Resort** (profit change vs no discount; at the estimate and at an elastic -1.5):
-| hotel        | season   |   discount | elasticity_label   |   elasticity |   room_nights_after | at_capacity   |   revenue_change_pct |   profit_change_pct |
-|:-------------|:---------|-----------:|:-------------------|-------------:|--------------------:|:--------------|---------------------:|--------------------:|
-| Resort Hotel | off      |        0.1 | estimate           |        -0.09 |             852.721 | False         |               -0.091 |              -0.125 |
-| Resort Hotel | off      |        0.1 | e=-1.5             |        -1.5  |             989.341 | False         |                0.054 |               0.015 |
-| Resort Hotel | off      |        0.2 | estimate           |        -0.09 |             861.762 | False         |               -0.184 |              -0.252 |
-| Resort Hotel | off      |        0.2 | e=-1.5             |        -1.5  |            1180.52  | False         |                0.118 |               0.025 |
-| Resort Hotel | off      |        0.3 | estimate           |        -0.09 |             872.127 | False         |               -0.277 |              -0.381 |
-| Resort Hotel | off      |        0.3 | e=-1.5             |        -1.5  |            1288     | True          |                0.067 |              -0.085 |
-| Resort Hotel | peak     |        0.1 | estimate           |        -0.09 |            1288     | True          |               -0.298 |              -0.324 |
-| Resort Hotel | peak     |        0.1 | e=-1.5             |        -1.5  |            1288     | True          |               -0.298 |              -0.324 |
-| Resort Hotel | peak     |        0.2 | estimate           |        -0.09 |            1288     | True          |               -0.376 |              -0.428 |
-| Resort Hotel | peak     |        0.2 | e=-1.5             |        -1.5  |            1288     | True          |               -0.376 |              -0.428 |
-| Resort Hotel | peak     |        0.3 | estimate           |        -0.09 |            1288     | True          |               -0.454 |              -0.532 |
-| Resort Hotel | peak     |        0.3 | e=-1.5             |        -1.5  |            1288     | True          |               -0.454 |              -0.532 |
-| Resort Hotel | shoulder |        0.1 | estimate           |        -0.09 |            1288     | True          |               -0.14  |              -0.172 |
-| Resort Hotel | shoulder |        0.1 | e=-1.5             |        -1.5  |            1288     | True          |               -0.14  |              -0.172 |
-| Resort Hotel | shoulder |        0.2 | estimate           |        -0.09 |            1288     | True          |               -0.236 |              -0.299 |
-| Resort Hotel | shoulder |        0.2 | e=-1.5             |        -1.5  |            1288     | True          |               -0.236 |              -0.299 |
-| Resort Hotel | shoulder |        0.3 | estimate           |        -0.09 |            1288     | True          |               -0.331 |              -0.427 |
-| Resort Hotel | shoulder |        0.3 | e=-1.5             |        -1.5  |            1288     | True          |               -0.331 |              -0.427 |
+| hotel   | season   | discount   | elasticity_label   | elasticity   | room_nights_after   | at_capacity   | revenue_change_pct   | profit_change_pct   |
+|---------|----------|------------|--------------------|--------------|---------------------|---------------|----------------------|---------------------|
 
 **Package vs discount** (profit per baseline room-night, in units of ADR):
 | option    |   demand_multiplier |   profit_per_rn |   elasticity |
 |:----------|--------------------:|----------------:|-------------:|
-| no_action |              1      |          0.75   |      -0.0895 |
-| discount  |              1.0095 |          0.6562 |      -0.0895 |
-| package   |              1.0095 |          0.7167 |      -0.0895 |
+| no_action |              1      |          0.75   |      -0.6353 |
+| discount  |              1.0692 |          0.695  |      -0.6353 |
+| package   |              1.0692 |          0.7592 |      -0.6353 |
 | no_action |              1      |          0.75   |      -1.5    |
 | discount  |              1.1712 |          0.7613 |      -1.5    |
 | package   |              1.1712 |          0.8316 |      -1.5    |
 
 ### 7. Pricing rules
-| hotel        | season   |   elasticity |     lo |    hi | binds   | rule                                                                          | reason                                                                                               |
-|:-------------|:---------|-------------:|-------:|------:|:--------|:------------------------------------------------------------------------------|:-----------------------------------------------------------------------------------------------------|
-| City Hotel   | off      |        0.799 | -0.348 | 1.946 | False   | No evidence a discount fills rooms; use packages; test with an A/B test first | the within-week elasticity is not identified (>= 0 or not estimable)                                 |
-| City Hotel   | peak     |        0.89  | -0.501 | 2.281 | True    | Hold price: no spare rooms; never discount                                    | median weekly occupancy 94% is at or above the binding threshold; a discount cannot sell extra rooms |
-| City Hotel   | shoulder |        0.435 | -0.727 | 1.596 | True    | Hold price: no spare rooms; never discount                                    | median weekly occupancy 90% is at or above the binding threshold; a discount cannot sell extra rooms |
-| Resort Hotel | off      |       -0.738 | -1.703 | 0.227 | False   | A discount up to 30% can pay; test it first                                   | the CI lower bound (-1.70) is beyond the break-even elasticity (-1.43) for a 30% cut                 |
-| Resort Hotel | peak     |       -0.094 | -0.497 | 0.31  | True    | Hold price: no spare rooms; never discount                                    | median weekly occupancy 98% is at or above the binding threshold; a discount cannot sell extra rooms |
-| Resort Hotel | shoulder |       -0.186 | -0.832 | 0.46  | True    | Hold price: no spare rooms; never discount                                    | median weekly occupancy 93% is at or above the binding threshold; a discount cannot sell extra rooms |
+| hotel        | season   |   elasticity |     lo |    hi | binds   | rule                                                                                                                                           | reason                                                                                                                           |
+|:-------------|:---------|-------------:|-------:|------:|:--------|:-----------------------------------------------------------------------------------------------------------------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------|
+| City Hotel   | off      |        0.799 | -0.348 | 1.946 | False   | No evidence a discount fills rooms; use packages; test with an A/B test first                                                                  | the within-week elasticity is not identified (>= 0 or not estimable)                                                             |
+| City Hotel   | peak     |        0.89  | -0.501 | 2.281 | True    | Hold price: no spare rooms; never discount                                                                                                     | median weekly occupancy 94% is at or above the binding threshold; a discount cannot sell extra rooms                             |
+| City Hotel   | shoulder |        0.435 | -0.727 | 1.596 | True    | Hold price: no spare rooms; never discount                                                                                                     | median weekly occupancy 90% is at or above the binding threshold; a discount cannot sell extra rooms                             |
+| Resort Hotel | off      |       -0.738 | -1.703 | 0.227 | False   | Uncertain: keep the price and sell packages by default; A/B test a small (10%) off-season discount against a package before any wider discount | only the elastic end of the CI (-1.70) is beyond break-even (-1.43); the estimate (its CI includes 0) is too uncertain to act on |
+| Resort Hotel | peak     |       -0.094 | -0.497 | 0.31  | True    | Hold price: no spare rooms; never discount                                                                                                     | median weekly occupancy 98% is at or above the binding threshold; a discount cannot sell extra rooms                             |
+| Resort Hotel | shoulder |       -0.186 | -0.832 | 0.46  | True    | Hold price: no spare rooms; never discount                                                                                                     | median weekly occupancy 93% is at or above the binding threshold; a discount cannot sell extra rooms                             |
 
-*Plain reading: the Resort elasticity cannot be pinned down (robustness moves it, the placebo fails), **but the decision does not need the exact value**. A discount only pays if elasticity is beyond about -1.36; the Resort point estimate (-0.64) sits well on the safe side, so room-rate discounts are very unlikely to raise profit. Value-add packages give the guest the same perceived value at about 40% of the cost, and in capacity-binding weeks a discount cannot sell extra rooms at all.*
+*Plain reading (matches the table): in **peak and shoulder** the resort is usually full, so capacity binds and the rule is **hold price** — a discount cannot sell extra rooms. **Off-season** has spare rooms but the estimate is too uncertain to act on (the season CI includes 0 and only its elastic tail crosses the break-even line, about -1.36), so the rule is **uncertain**: keep the price and sell packages by default, and A/B test a small 10% off-season discount against a package before any wider discount. A discount would only clearly pay if even the least-responsive end of the CI were beyond break-even, which it is not. Value-add packages give the guest the same perceived value at about 40% of the cost, so they are the safe default everywhere.*
 
 ### 8. Hand-off
 - The pricing rules and package economics go to the marketing plan and the app.
