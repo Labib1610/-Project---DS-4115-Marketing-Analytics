@@ -2267,6 +2267,11 @@ def _build_pricing_summary(sample, naive, panel, robust, pcx, break_even, slack,
     r_lo = float(resort["lo"].iloc[0]) if len(resort) else float("nan")
     city = row(panel, scope="City Hotel")
     c_e = float(city["elasticity"].iloc[0]) if len(city) else float("nan")
+
+    def season_e(season):
+        r = row(panel, hotel="Resort Hotel", season=season)
+        return float(r["elasticity"].iloc[0]) if len(r) else float("nan")
+    off_e, peak_e, shoulder_e = season_e("off"), season_e("peak"), season_e("shoulder")
     placebo = row(robust, hotel="Resort Hotel", check="placebo_next_week")
     plc = float(placebo["elasticity"].iloc[0]) if len(placebo) else float("nan")
     mseg = row(robust, hotel="overall", check="market_segment")
@@ -2290,11 +2295,13 @@ def _build_pricing_summary(sample, naive, panel, robust, pcx, break_even, slack,
     L.append("### 3. Within-week room-type elasticity")
     L.append(panel.round(3).to_markdown(index=False))
     L.append(f"\n*Comparing room types in the **same hotel and week** (two-way fixed effects: "
-             f"hotel x week and hotel x room type), the Resort elasticity is {r_e:+.2f} and every "
-             "Resort season is negative. This measures how bookings shift **between room types** when "
-             "one is priced higher relative to the others. That substitution is an **upper bound** on "
-             "what a hotel-wide discount could do, because guests switch room types far more easily "
-             "than they decide to come at all.*")
+             f"hotel x week and hotel x room type), the pooled Resort estimate ({r_e:+.2f}) is clearly "
+             f"negative; by season, off-season is {off_e:+.2f} (CI includes 0), while peak ({peak_e:+.2f}) "
+             f"and shoulder ({shoulder_e:+.2f}) are close to zero and not significant. In those seasons "
+             "the resort is usually full, so bookings cannot respond to price. This measures how "
+             "bookings shift **between room types** when one is priced higher relative to the others. "
+             "That substitution is an **upper bound** on what a hotel-wide discount could do, because "
+             "guests switch room types far more easily than they decide to come at all.*")
     L.append(f"\n*The City elasticity is {c_e:+.2f} (positive): even within room types, City prices "
              "still follow demand, so the City panel is **not identified**.*")
     L.append("\n*We do not estimate a panel by the Part-2 guest segments: segment membership was "
@@ -2304,11 +2311,14 @@ def _build_pricing_summary(sample, naive, panel, robust, pcx, break_even, slack,
 
     L.append("### 4. Robustness")
     L.append(robust.round(3).to_markdown(index=False))
+    L.append("\n*(In the table, the `placebo_next_week` row's `elasticity` column is the "
+             "**coefficient on next week's price** — a placebo that should be ~0.)*")
     L.append(f"\n*The Resort estimate is fragile: it moves from about -0.46 to -0.97 as the minimum "
-             f"cell size rises (5 -> 10 -> 20). The next-week-price **placebo is {plc:+.2f}, not ~0** "
-             "— leftover room-type trends leak in, so the within-week estimate is **not clean**. The "
-             f"market-segment panel is {mse:+.2f} (CI includes 0), still reflecting prices following "
-             "demand. Reported plainly: these checks mean we cannot pin the elasticity down precisely.*")
+             f"cell size rises (5 -> 10 -> 20). The **coefficient on next week's price is {plc:+.2f}, "
+             "not ~0** — leftover room-type trends leak in, so the within-week estimate is **not "
+             f"clean**. The market-segment panel is {mse:+.2f} (CI includes 0), still reflecting prices "
+             "following demand. Reported plainly: these checks mean we cannot pin the elasticity down "
+             "precisely.*")
     L.append("")
 
     L.append("### 5. Price and cancellation")
@@ -2335,13 +2345,16 @@ def _build_pricing_summary(sample, naive, panel, robust, pcx, break_even, slack,
 
     L.append("### 7. Pricing rules")
     L.append(rules.round(3).to_markdown(index=False))
-    L.append(f"\n*Plain reading: the Resort elasticity cannot be pinned down (robustness moves it, the "
-             f"placebo fails), **but the decision does not need the exact value**. A discount only pays "
-             f"if elasticity is beyond about {be25['break_even'].iloc[0]:.2f}; the Resort point "
-             f"estimate ({r_e:+.2f}) sits well on the safe side, so room-rate discounts are very "
-             "unlikely to raise profit. Value-add packages give the guest the same perceived value at "
-             f"about {econ['package']['cost_share_of_value']:.0%} of the cost, and in capacity-binding "
-             "weeks a discount cannot sell extra rooms at all.*")
+    L.append(f"\n*Plain reading (matches the table): in **peak and shoulder** the resort is usually "
+             "full, so capacity binds and the rule is **hold price** — a discount cannot sell extra "
+             f"rooms. **Off-season** has spare rooms but the estimate is too uncertain to act on (the "
+             f"season CI includes 0 and only its elastic tail crosses the break-even line, about "
+             f"{be25['break_even'].iloc[0]:.2f}), so the rule is **uncertain**: keep the price and sell "
+             "packages by default, and A/B test a small 10% off-season discount against a package "
+             "before any wider discount. A discount would only clearly pay if even the least-responsive "
+             "end of the CI were beyond break-even, which it is not. Value-add packages give the guest "
+             f"the same perceived value at about {econ['package']['cost_share_of_value']:.0%} of the "
+             "cost, so they are the safe default everywhere.*")
     L.append("")
 
     L.append("### 8. Hand-off")

@@ -1655,10 +1655,10 @@ def fig_pr_robustness(robustness: "pd.DataFrame") -> plt.Figure:
         ax.errorbar([max(mc["param"]) + 5], [p["elasticity"]],
                     yerr=[[p["elasticity"] - p["lo"]], [p["hi"] - p["elasticity"]]],
                     fmt="s", color="#e76f51", capsize=4,
-                    label=f"placebo next-week price ({p['elasticity']:.2f})")
+                    label=f"coefficient on next week's price ({p['elasticity']:.2f})")
     ax.axhline(0, color="#999", ls=":")
     ax.set_xlabel("minimum bookings per cell"); ax.set_ylabel("elasticity")
-    ax.set_title("Resort elasticity is fragile; the next-week placebo is not ~0")
+    ax.set_title("Resort elasticity is fragile; next week's price (a placebo) is not ~0")
     ax.legend(fontsize=8)
     fig.tight_layout()
     return fig
