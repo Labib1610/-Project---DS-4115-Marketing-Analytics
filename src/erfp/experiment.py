@@ -101,6 +101,14 @@ def test_plan(stats: dict, exp_cfg: dict, resale_share: float,
                 money = weekly_volume * baseline * rel * (1 - resale_share) * mean_value
                 pop_desc = f"risk band {'+'.join(bands)}"
             target = baseline * (1 + rel) if direction == "increase" else baseline * (1 - rel)
+            # A power-targeted guardrail (non-inferiority) can be the binding constraint on duration.
+            if "guardrail_baseline" in t and "guardrail_margin" in t:
+                n_guard = sample_size_noninferiority(t["guardrail_baseline"], t["guardrail_margin"],
+                                                     alpha, power)
+            else:
+                n_guard = None
+            binding = "guardrail" if (n_guard is not None and n_guard > n) else "primary"
+            n_binding = max(n, n_guard) if n_guard is not None else n
             rows.append({
                 "test": name, "unit": t["unit"], "population": pop_desc,
                 "primary": t["primary"], "guardrail": t["guardrail"],
@@ -108,8 +116,10 @@ def test_plan(stats: dict, exp_cfg: dict, resale_share: float,
                 "baseline": round(baseline, 4), "relative_effect": rel,
                 "target_rate": round(target, 4),
                 "n_per_arm": n,
-                "weeks_184": round(duration_weeks(n, weekly_volume), 1),
-                "weeks_100": round(duration_weeks(n, weekly_volume * typical / rooms), 1),
+                "n_guardrail": n_guard if n_guard is not None else np.nan,
+                "binding": binding,
+                "weeks_184": round(duration_weeks(n_binding, weekly_volume), 1),
+                "weeks_100": round(duration_weeks(n_binding, weekly_volume * typical / rooms), 1),
                 "money_per_week_eur": round(money, 0),
             })
     return pd.DataFrame(rows)

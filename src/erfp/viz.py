@@ -1472,17 +1472,20 @@ def fig_pol_power_curves(power_sim, baseline, rel_effects, design_effect, alpha,
 
 
 def fig_pol_test_durations(plan: "pd.DataFrame") -> plt.Figure:
-    """pol_06: weeks needed per test and relative effect, 184-room vs 100-room resort."""
+    """pol_06: guardrail-aware weeks per test and relative effect, 184-room vs 100-room resort."""
     set_style()
     d = plan.copy()
     d["label"] = d["test"] + " " + (d["relative_effect"] * 100).round().astype(int).astype(str) + "%"
+    if "binding" in d.columns:                       # mark rows where the guardrail sets the duration
+        d["label"] = d["label"] + np.where(d["binding"] == "guardrail", " (g)", "")
     x = np.arange(len(d)); w = 0.4
     fig, ax = plt.subplots(figsize=(max(9, 0.6 * len(d)), 5))
     ax.bar(x - w / 2, d["weeks_184"], w, label="184 rooms", color="#2a9d8f")
     ax.bar(x + w / 2, d["weeks_100"], w, label="100 rooms", color="#e76f51")
     ax.set_yscale("log")
     ax.set_xticks(x); ax.set_xticklabels(d["label"], rotation=45, ha="right", fontsize=7)
-    ax.set_ylabel("weeks (log scale)"); ax.set_title("Test duration by scenario")
+    ax.set_ylabel("weeks (log scale)")
+    ax.set_title("Test duration by scenario (binding constraint; (g) = guardrail-bound)")
     ax.legend(fontsize=8)
     fig.tight_layout()
     return fig

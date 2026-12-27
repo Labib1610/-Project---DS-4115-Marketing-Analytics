@@ -2045,12 +2045,31 @@ def _build_policy_summary(sample_tbl, balance, effects, sensitivity, refutation,
              " The deposit question needs a field experiment.*")
     L.append("")
     L.append("### 8. Test plan")
+    L.append("*Weeks use the binding constraint — `max(n_primary, n_guardrail) × 2 ÷ weekly volume` "
+             "— so a demanding guardrail can set the duration.*")
     L.append(plan.to_markdown(index=False))
     L.append(f"\n- Advance-request guardrail (non-inferiority, completion baseline 0.95, margin 0.03): "
              f"{guard_n} per arm.")
-    L.append("- Reconfirmation (small MDE, large eligible population) is realistic for one resort; "
-             "advance-request needs the high-risk band only (smaller, slower); the direct-perk test "
-             "needs website traffic the hotel must instrument.")
+    # Realistic-tests sentence, read from the corrected (guardrail-aware) table.
+    def _fastest(name):
+        sub = plan[plan["test"] == name]
+        return sub.loc[sub["weeks_184"].idxmin()] if len(sub) else None
+    rc, av, dp = _fastest("reconfirmation"), _fastest("advance_request"), _fastest("direct_perk")
+    bits = []
+    if rc is not None:
+        bits.append(f"**Reconfirmation** is the most realistic — a large eligible population "
+                    f"(risk {rc['population']}) reaches 80% power in about {rc['weeks_184']:.0f} weeks "
+                    f"at its {rc['relative_effect']:.0%} effect")
+    if av is not None:
+        bits.append(f"**advance-request** runs on the high-risk band only and is "
+                    f"{av['binding']}-bound (about {av['weeks_184']:.0f} weeks at "
+                    f"{av['relative_effect']:.0%}), so the completion guardrail, not the primary "
+                    "metric, often sets its length")
+    if dp is not None:
+        bits.append(f"**direct-perk** needs instrumented website traffic and about "
+                    f"{dp['weeks_184']:.0f} weeks at {dp['relative_effect']:.0%}")
+    if bits:
+        L.append("\n- " + "; ".join(bits) + ".")
     L.append("")
     L.append("### 9. Simulation evidence")
     L.append("**Power curve (reconfirmation, design effect):**")

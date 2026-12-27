@@ -162,6 +162,11 @@ def test_direction_increase_targets(cfg):
     assert (dp["direction"] == "increase").all()
     assert list(dp["target_rate"]) == [0.022, 0.024, 0.026]
     assert (plan[plan["test"] == "reconfirmation"]["direction"] == "decrease").all()
+    # advance_request at 20% is guardrail-bound (653 per arm), ~12 weeks at 184 rooms
+    av = plan[(plan["test"] == "advance_request") & (plan["relative_effect"] == 0.20)].iloc[0]
+    assert av["binding"] == "guardrail"
+    assert abs(av["n_guardrail"] - 653) <= 5
+    assert abs(av["weeks_184"] - 12) <= 1.5
 
 
 # ---------------------------------------------------------------------------
