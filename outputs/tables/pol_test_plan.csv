@@ -1,10 +1,10 @@
-test,unit,population,primary,guardrail,baseline,relative_effect,target_rate,n_per_arm,weeks_184,weeks_100,money_per_week_eur
-reconfirmation,booking,risk band medium+high,is_canceled,"complaints or opt-outs per 1,000 messages (track, no power target)",0.6916,0.05,0.6571,2881,41.7,76.7,2267.0
-reconfirmation,booking,risk band medium+high,is_canceled,"complaints or opt-outs per 1,000 messages (track, no power target)",0.6916,0.1,0.6225,738,10.7,19.6,4534.0
-reconfirmation,booking,risk band medium+high,is_canceled,"complaints or opt-outs per 1,000 messages (track, no power target)",0.6916,0.15,0.5879,335,4.8,8.9,6800.0
-advance_request,booking,risk band high,is_canceled,"booking completion rate (non-inferiority margin 3 points, ASSUMED baseline 0.95)",0.7262,0.1,0.6535,635,11.2,20.7,3890.0
-advance_request,booking,risk band high,is_canceled,"booking completion rate (non-inferiority margin 3 points, ASSUMED baseline 0.95)",0.7262,0.2,0.5809,167,3.0,5.4,7779.0
-advance_request,booking,risk band high,is_canceled,"booking completion rate (non-inferiority margin 3 points, ASSUMED baseline 0.95)",0.7262,0.3,0.5083,77,1.4,2.5,11669.0
-direct_perk,website visitor,all website visitors,direct booking conversion,average booking value (must not fall),0.02,0.1,0.018,73098,73.1,134.5,393.0
-direct_perk,website visitor,all website visitors,direct booking conversion,average booking value (must not fall),0.02,0.2,0.016,17290,17.3,31.8,786.0
-direct_perk,website visitor,all website visitors,direct booking conversion,average booking value (must not fall),0.02,0.3,0.014,7231,7.2,13.3,1179.0
+test,unit,population,primary,guardrail,direction,baseline,relative_effect,target_rate,n_per_arm,n_guardrail,binding,weeks_184,weeks_100,money_per_week_eur
+reconfirmation,booking,risk band medium+high,is_canceled,"complaints or opt-outs per 1,000 messages (track, no power target)",decrease,0.6916,0.05,0.6571,2881,,primary,41.7,76.7,2267.0
+reconfirmation,booking,risk band medium+high,is_canceled,"complaints or opt-outs per 1,000 messages (track, no power target)",decrease,0.6916,0.1,0.6225,738,,primary,10.7,19.6,4534.0
+reconfirmation,booking,risk band medium+high,is_canceled,"complaints or opt-outs per 1,000 messages (track, no power target)",decrease,0.6916,0.15,0.5879,335,,primary,4.8,8.9,6800.0
+advance_request,booking,risk band high,is_canceled,"booking completion rate (non-inferiority margin 3 points, ASSUMED baseline 0.95)",decrease,0.7262,0.1,0.6535,635,653.0,guardrail,11.6,21.3,3890.0
+advance_request,booking,risk band high,is_canceled,"booking completion rate (non-inferiority margin 3 points, ASSUMED baseline 0.95)",decrease,0.7262,0.2,0.5809,167,653.0,guardrail,11.6,21.3,7779.0
+advance_request,booking,risk band high,is_canceled,"booking completion rate (non-inferiority margin 3 points, ASSUMED baseline 0.95)",decrease,0.7262,0.3,0.5083,77,653.0,guardrail,11.6,21.3,11669.0
+direct_perk,website visitor,all website visitors,direct booking conversion,average booking value (must not fall),increase,0.02,0.1,0.022,80638,,primary,80.6,148.4,393.0
+direct_perk,website visitor,all website visitors,direct booking conversion,average booking value (must not fall),increase,0.02,0.2,0.024,21067,,primary,21.1,38.8,786.0
+direct_perk,website visitor,all website visitors,direct booking conversion,average booking value (must not fall),increase,0.02,0.3,0.026,9758,,primary,9.8,18.0,1179.0

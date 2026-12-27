@@ -1,3 +1,3 @@
-comparison,treatment,n_treated,n_control,raw_diff,matched_att,lo,hi,decision_grade
-refundable_vs_none,Refundable,107,86084,-0.024190238875569064,0.1588785046728972,0.06985981308411215,0.23855140186915866,False
-nonrefund_vs_none,Non Refund,1037,86084,0.6797814984328061,0.4980392156862745,0.4671323529411765,0.5304411764705882,True
+comparison,treatment,n_treated,n_control,n_total_raw,n_after_dedup,raw_diff,matched_att,lo,hi,known_artifact,decision_grade,label
+refundable_vs_none,Refundable,107,86084,162,107,-0.024190238875569064,0.1588785046728972,0.06985981308411215,0.23855140186915866,False,False,not decision-grade
+nonrefund_vs_none,Non Refund,1037,86084,14586,1037,0.6797814984328061,0.4980392156862745,0.4671323529411765,0.5304411764705882,True,False,recording artifact

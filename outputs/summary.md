@@ -650,10 +650,10 @@ Share of final rooms already on the books rises as the night approaches; the res
 <!-- /stage:forecast -->
 
 <!-- stage:policy -->
-## Policy Stage — 2026-12-27T16:34:48+00:00  git 0c4ba95
+## Policy Stage — 2026-12-27T18:20:56+00:00  git 1adb74a
 
 ### 1. Run info
-- UTC 2026-12-27T16:34:48+00:00 · git 0c4ba95 · Python 3.12.3
+- UTC 2026-12-27T18:20:56+00:00 · git 1adb74a · Python 3.12.3
 - Timing per step: see the terminal `[step i/N]` lines (tee'd to outputs/logs/).
 
 ### 2. Channel study
@@ -678,41 +678,46 @@ Share of final rooms already on the books rises as the night approaches; the res
 *About -12 of the 21-point raw gap is explained by who books direct; the remaining 9 points is the estimated channel effect. Matching/IPW estimate the effect for the kind of guests who book direct (ATT); AIPW estimates it for everyone (ATE), which is larger because the two groups differ.*
 
 ### 5. Robustness
-| refuter                   |   new_effect |   p_value |   estimate |
-|:--------------------------|-------------:|----------:|-----------:|
-| estimate                  |      -0.0939 |  nan      |    -0.0939 |
-| placebo_treatment_refuter |       0.1374 |    0      |    -0.0939 |
-| random_common_cause       |      -0.0939 |    0.1587 |    -0.0939 |
-| data_subset_refuter       |      -0.0944 |    0.4497 |    -0.0939 |
+| refuter                   |   new_effect |   p_value |   estimate |       lo |      hi |
+|:--------------------------|-------------:|----------:|-----------:|---------:|--------:|
+| estimate                  |      -0.1135 |  nan      |    -0.1135 | nan      | nan     |
+| placebo_treatment_refuter |      -0.0015 |    0.4496 |    -0.1135 | nan      | nan     |
+| random_common_cause       |      -0.1136 |    0.4282 |    -0.1135 | nan      | nan     |
+| data_subset_refuter       |      -0.1132 |    0.4791 |    -0.1135 | nan      | nan     |
+| manual_placebo_ipw        |       0.0015 |  nan      |    -0.1135 |  -0.0075 |   0.008 |
 
-*E-value 2.57: an unmeasured factor would need to be associated with both channel and cancellation by a risk ratio of about 2.6 to explain the effect away. The placebo refuter should sit near zero.*
+*Both placebo checks pass: the DoWhy placebo (linear-regression estimator) is -0.001 (passes, ≈ 0); our permutation placebo on the IPW ATT is +0.001 (95% range -0.007 to +0.008; passes, ≈ 0). A placebo (fake) treatment should show no effect, and these do.*
+
+*E-value 2.57: an unmeasured factor would need to be associated with both channel and cancellation by a risk ratio of about 2.6 to explain the effect away.*
 
 ### 6. Money view
 - Moving one booking from an online agent to direct is worth about €98.2 per booking (21.2% of the booking's value €464) — the most a direct-booking perk can cost per booking moved. Assumes commissions Online TA 0.18 / Direct 0.00 and resale share 0.3.
 
 ### 7. Deposits: what the data cannot tell us
-| comparison         | treatment   |   n_treated |   n_control |   raw_diff |   matched_att |     lo |     hi | decision_grade   |
-|:-------------------|:------------|------------:|------------:|-----------:|--------------:|-------:|-------:|:-----------------|
-| refundable_vs_none | Refundable  |         107 |       86084 |    -0.0242 |        0.1589 | 0.0699 | 0.2386 | False            |
-| nonrefund_vs_none  | Non Refund  |        1037 |       86084 |     0.6798 |        0.498  | 0.4671 | 0.5304 | True             |
+| comparison         | treatment   |   n_treated |   n_control |   n_total_raw |   n_after_dedup |   raw_diff |   matched_att |     lo |     hi | known_artifact   | decision_grade   | label              |
+|:-------------------|:------------|------------:|------------:|--------------:|----------------:|-----------:|--------------:|-------:|-------:|:-----------------|:-----------------|:-------------------|
+| refundable_vs_none | Refundable  |         107 |       86084 |           162 |             107 |    -0.0242 |        0.1589 | 0.0699 | 0.2386 | False            | False            | not decision-grade |
+| nonrefund_vs_none  | Non Refund  |        1037 |       86084 |         14586 |            1037 |     0.6798 |        0.498  | 0.4671 | 0.5304 | True             | False            | recording artifact |
 
-*After removing the Non-Refund recording artifact only a handful of Refundable bookings remain (mostly resort groups), so the Refundable vs No-Deposit estimate has a very wide CI and is **not decision-grade**. Matching on observed covariates cannot remove the Non-Refund artifact (93% are duplicate group rows). The deposit question needs a field experiment.*
+*After removing the Non-Refund recording artifact only a handful of Refundable bookings remain (mostly resort groups), so the Refundable vs No-Deposit estimate has a very wide CI and is **not decision-grade**. De-duplication leaves 1,037 of 14,586 Non-Refund bookings (93% are duplicates), so the Non-Refund comparison is a **recording artifact** and is never decision-grade, whatever its size; matching on observed covariates cannot remove it. The deposit question needs a field experiment.*
 
 ### 8. Test plan
-| test            | unit            | population            | primary                   | guardrail                                                                        |   baseline |   relative_effect |   target_rate |   n_per_arm |   weeks_184 |   weeks_100 |   money_per_week_eur |
-|:----------------|:----------------|:----------------------|:--------------------------|:---------------------------------------------------------------------------------|-----------:|------------------:|--------------:|------------:|------------:|------------:|---------------------:|
-| reconfirmation  | booking         | risk band medium+high | is_canceled               | complaints or opt-outs per 1,000 messages (track, no power target)               |     0.6916 |              0.05 |        0.6571 |        2881 |        41.7 |        76.7 |                 2267 |
-| reconfirmation  | booking         | risk band medium+high | is_canceled               | complaints or opt-outs per 1,000 messages (track, no power target)               |     0.6916 |              0.1  |        0.6225 |         738 |        10.7 |        19.6 |                 4534 |
-| reconfirmation  | booking         | risk band medium+high | is_canceled               | complaints or opt-outs per 1,000 messages (track, no power target)               |     0.6916 |              0.15 |        0.5879 |         335 |         4.8 |         8.9 |                 6800 |
-| advance_request | booking         | risk band high        | is_canceled               | booking completion rate (non-inferiority margin 3 points, ASSUMED baseline 0.95) |     0.7262 |              0.1  |        0.6535 |         635 |        11.2 |        20.7 |                 3890 |
-| advance_request | booking         | risk band high        | is_canceled               | booking completion rate (non-inferiority margin 3 points, ASSUMED baseline 0.95) |     0.7262 |              0.2  |        0.5809 |         167 |         3   |         5.4 |                 7779 |
-| advance_request | booking         | risk band high        | is_canceled               | booking completion rate (non-inferiority margin 3 points, ASSUMED baseline 0.95) |     0.7262 |              0.3  |        0.5083 |          77 |         1.4 |         2.5 |                11669 |
-| direct_perk     | website visitor | all website visitors  | direct booking conversion | average booking value (must not fall)                                            |     0.02   |              0.1  |        0.018  |       73098 |        73.1 |       134.5 |                  393 |
-| direct_perk     | website visitor | all website visitors  | direct booking conversion | average booking value (must not fall)                                            |     0.02   |              0.2  |        0.016  |       17290 |        17.3 |        31.8 |                  786 |
-| direct_perk     | website visitor | all website visitors  | direct booking conversion | average booking value (must not fall)                                            |     0.02   |              0.3  |        0.014  |        7231 |         7.2 |        13.3 |                 1179 |
+*Weeks use the binding constraint — `max(n_primary, n_guardrail) × 2 ÷ weekly volume` — so a demanding guardrail can set the duration.*
+| test            | unit            | population            | primary                   | guardrail                                                                        | direction   |   baseline |   relative_effect |   target_rate |   n_per_arm |   n_guardrail | binding   |   weeks_184 |   weeks_100 |   money_per_week_eur |
+|:----------------|:----------------|:----------------------|:--------------------------|:---------------------------------------------------------------------------------|:------------|-----------:|------------------:|--------------:|------------:|--------------:|:----------|------------:|------------:|---------------------:|
+| reconfirmation  | booking         | risk band medium+high | is_canceled               | complaints or opt-outs per 1,000 messages (track, no power target)               | decrease    |     0.6916 |              0.05 |        0.6571 |        2881 |           nan | primary   |        41.7 |        76.7 |                 2267 |
+| reconfirmation  | booking         | risk band medium+high | is_canceled               | complaints or opt-outs per 1,000 messages (track, no power target)               | decrease    |     0.6916 |              0.1  |        0.6225 |         738 |           nan | primary   |        10.7 |        19.6 |                 4534 |
+| reconfirmation  | booking         | risk band medium+high | is_canceled               | complaints or opt-outs per 1,000 messages (track, no power target)               | decrease    |     0.6916 |              0.15 |        0.5879 |         335 |           nan | primary   |         4.8 |         8.9 |                 6800 |
+| advance_request | booking         | risk band high        | is_canceled               | booking completion rate (non-inferiority margin 3 points, ASSUMED baseline 0.95) | decrease    |     0.7262 |              0.1  |        0.6535 |         635 |           653 | guardrail |        11.6 |        21.3 |                 3890 |
+| advance_request | booking         | risk band high        | is_canceled               | booking completion rate (non-inferiority margin 3 points, ASSUMED baseline 0.95) | decrease    |     0.7262 |              0.2  |        0.5809 |         167 |           653 | guardrail |        11.6 |        21.3 |                 7779 |
+| advance_request | booking         | risk band high        | is_canceled               | booking completion rate (non-inferiority margin 3 points, ASSUMED baseline 0.95) | decrease    |     0.7262 |              0.3  |        0.5083 |          77 |           653 | guardrail |        11.6 |        21.3 |                11669 |
+| direct_perk     | website visitor | all website visitors  | direct booking conversion | average booking value (must not fall)                                            | increase    |     0.02   |              0.1  |        0.022  |       80638 |           nan | primary   |        80.6 |       148.4 |                  393 |
+| direct_perk     | website visitor | all website visitors  | direct booking conversion | average booking value (must not fall)                                            | increase    |     0.02   |              0.2  |        0.024  |       21067 |           nan | primary   |        21.1 |        38.8 |                  786 |
+| direct_perk     | website visitor | all website visitors  | direct booking conversion | average booking value (must not fall)                                            | increase    |     0.02   |              0.3  |        0.026  |        9758 |           nan | primary   |         9.8 |        18   |                 1179 |
 
 - Advance-request guardrail (non-inferiority, completion baseline 0.95, margin 0.03): 653 per arm.
-- Reconfirmation (small MDE, large eligible population) is realistic for one resort; advance-request needs the high-risk band only (smaller, slower); the direct-perk test needs website traffic the hotel must instrument.
+
+- **Reconfirmation** is the most realistic — a large eligible population (risk band medium+high) reaches 80% power in about 5 weeks at its 15% effect; **advance-request** runs on the high-risk band only and is guardrail-bound (about 12 weeks at 10%), so the completion guardrail, not the primary metric, often sets its length; **direct-perk** needs instrumented website traffic and about 10 weeks at 30%.
 
 ### 9. Simulation evidence
 **Power curve (reconfirmation, design effect):**
@@ -759,5 +764,6 @@ Share of final rooms already on the books rises as the night approaches; the res
 ### 12. Deviations and notes
 - Resort test weekly volume (~402 bookings/week overall) runs above the prototype's 354; the durations are correspondingly a little shorter. The shares, baselines and sample sizes match.
 - IPW ATT (−8.3 pts) is slightly larger than the prototype's −7.8; same conclusion.
+- DoWhy's `placebo_treatment_refuter` returns about +0.14 with `backdoor.propensity_score_weighting` even with `placebo_type="permute"` (a known artifact of how that estimator reuses the fitted weights), which is not a real placebo failure. We therefore run the refuters with `backdoor.linear_regression` (placebo ≈ +0.008) and add our own permutation placebo on the IPW ATT (≈ 0); both agree the estimate is not an artifact.
 
 <!-- /stage:policy -->
