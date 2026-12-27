@@ -2058,7 +2058,7 @@ def _build_policy_summary(sample_tbl, balance, effects, sensitivity, refutation,
     bits = []
     if rc is not None:
         bits.append(f"**Reconfirmation** is the most realistic — a large eligible population "
-                    f"(risk {rc['population']}) reaches 80% power in about {rc['weeks_184']:.0f} weeks "
+                    f"({rc['population']}) reaches 80% power in about {rc['weeks_184']:.0f} weeks "
                     f"at its {rc['relative_effect']:.0%} effect")
     if av is not None:
         bits.append(f"**advance-request** runs on the high-risk band only and is "
