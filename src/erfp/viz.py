@@ -1361,7 +1361,14 @@ def fig_pol_channel_effects(effects: "pd.DataFrame") -> plt.Figure:
     """pol_01: raw diff, matched ATT, IPW ATT, AIPW ATE with 95% CIs, overall and per hotel."""
     set_style()
     d = effects.copy()
-    d["label"] = d["method"] + " (" + d["scope"] + ")"
+    nice = {("raw_diff", "overall"): "Raw gap",
+            ("matched_att", "overall"): "Matched (ATT)",
+            ("ipw_att", "overall"): "Weighted (ATT)",
+            ("aipw_ate", "overall"): "Doubly robust (ATE)",
+            ("matched_att", "City Hotel"): "Matched: City",
+            ("matched_att", "Resort Hotel"): "Matched: Resort"}
+    d["label"] = [nice.get((m, s), f"{m} ({s})")
+                  for m, s in zip(d["method"], d["scope"])]
     d = d.iloc[::-1]
     fig, ax = plt.subplots(figsize=(9, max(4, 0.5 * len(d))))
     y = np.arange(len(d))
