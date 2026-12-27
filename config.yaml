@@ -324,7 +324,7 @@ causal:
   deposit_check:
     comparisons:
       - {name: refundable_vs_none, treatment: "Refundable", control: "No Deposit"}
-      - {name: nonrefund_vs_none,  treatment: "Non Refund", control: "No Deposit"}
+      - {name: nonrefund_vs_none,  treatment: "Non Refund", control: "No Deposit", known_artifact: true}
     min_treated_for_decision: 1000   # below this an estimate is reported as "not decision-grade"
   value:
     resale_share: 0.30             # ASSUMED share of a cancelled booking's value recovered by resale

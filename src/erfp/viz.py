@@ -1537,9 +1537,14 @@ def fig_pol_deposit_evidence(deposit_check: "pd.DataFrame") -> plt.Figure:
     if "raw_diff" in d.columns:
         ax.scatter(d["raw_diff"] * 100, y, color="#e76f51", marker="x", label="raw diff")
     ax.axvline(0, color="#999", ls=":")
-    labels = [f"{r['comparison']} (n_tr={int(r['n_treated'])}, "
-              f"{'decision-grade' if r['decision_grade'] else 'NOT decision-grade'})"
-              for _, r in d.iterrows()]
+
+    def _lab(r):
+        if "label" in r and isinstance(r["label"], str):
+            tag = r["label"]
+        else:
+            tag = "decision-grade" if r.get("decision_grade") else "NOT decision-grade"
+        return f"{r['comparison']} (n_tr={int(r['n_treated'])}, {tag})"
+    labels = [_lab(r) for _, r in d.iterrows()]
     ax.set_yticks(y); ax.set_yticklabels(labels, fontsize=8)
     ax.set_xlabel("effect on cancellation (pts)")
     ax.set_title("Deposit checks: matching cannot repair the Non-Refund artifact")

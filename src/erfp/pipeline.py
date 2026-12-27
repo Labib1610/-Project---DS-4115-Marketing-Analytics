@@ -1847,15 +1847,22 @@ def run_policy(figures: bool = True, quick: bool = False) -> None:
     # --- 7. Deposit checks ---
     with _step(7, N_STEPS, "deposit checks"):
         dep_rows = []
+        min_treated = ccfg["deposit_check"]["min_treated_for_decision"]
         for comp in ccfg["deposit_check"]["comparisons"]:
+            known_artifact = bool(comp.get("known_artifact", False))
             dstudy = dict(scfg)
             dstudy["treatment"] = {"column": "deposit_type", "value": comp["treatment"]}
             dstudy["control"] = {"column": "deposit_type", "value": comp["control"]}
             dstudy.pop("deposit_types", None)      # the comparison IS on deposit_type
             dsamp = C.causal_sample(df_cs, dstudy)
             n_tr = int(dsamp["T"].sum())
+            # Raw vs de-duplicated counts of this deposit type (from the full dataset, a fixed fact).
+            mask_t = df["deposit_type"].astype(str) == comp["treatment"]
+            n_total_raw = int(mask_t.sum())
+            n_after_dedup = int((mask_t & (df["is_duplicate_row"] == 0)).sum())
             row = {"comparison": comp["name"], "treatment": comp["treatment"],
-                   "n_treated": n_tr, "n_control": int((dsamp["T"] == 0).sum())}
+                   "n_treated": n_tr, "n_control": int((dsamp["T"] == 0).sum()),
+                   "n_total_raw": n_total_raw, "n_after_dedup": n_after_dedup}
             if n_tr >= 2 and (dsamp["T"] == 0).sum() >= 2:
                 dX = C.covariate_matrix(dsamp, dstudy)
                 dps = C.propensity_scores(dX, dsamp["T"].to_numpy(), scfg["propensity_model"])
@@ -1865,7 +1872,12 @@ def run_policy(figures: bool = True, quick: bool = False) -> None:
                                               - dsamp["y"][dsamp["T"] == 0].mean()),
                             "matched_att": a.get("att", np.nan),
                             "lo": a.get("lo", np.nan), "hi": a.get("hi", np.nan)})
-            row["decision_grade"] = n_tr >= ccfg["deposit_check"]["min_treated_for_decision"]
+            # A known recording artifact is never decision-grade, whatever its size.
+            row["known_artifact"] = known_artifact
+            row["decision_grade"] = (not known_artifact) and (n_tr >= min_treated)
+            row["label"] = ("recording artifact" if known_artifact
+                            else "decision-grade" if row["decision_grade"]
+                            else "not decision-grade")
             dep_rows.append(row)
         deposit_check = pd.DataFrame(dep_rows)
         save(deposit_check, "pol_deposit_check")
@@ -2018,11 +2030,19 @@ def _build_policy_summary(sample_tbl, balance, effects, sensitivity, refutation,
     L.append("")
     L.append("### 7. Deposits: what the data cannot tell us")
     L.append(deposit_check.round(4).to_markdown(index=False))
+    nr = deposit_check[deposit_check["comparison"] == "nonrefund_vs_none"]
+    nr_line = ""
+    if len(nr):
+        raw_n = int(nr["n_total_raw"].iloc[0]); dd_n = int(nr["n_after_dedup"].iloc[0])
+        dup_pct = (1 - dd_n / raw_n) if raw_n else 0.0
+        nr_line = (f" De-duplication leaves {dd_n:,} of {raw_n:,} Non-Refund bookings "
+                   f"({dup_pct:.0%} are duplicates), so the Non-Refund comparison is a **recording "
+                   "artifact** and is never decision-grade, whatever its size; matching on observed "
+                   "covariates cannot remove it.")
     L.append("\n*After removing the Non-Refund recording artifact only a handful of Refundable "
              "bookings remain (mostly resort groups), so the Refundable vs No-Deposit estimate has a "
-             "very wide CI and is **not decision-grade**. Matching on observed covariates cannot "
-             "remove the Non-Refund artifact (93% are duplicate group rows). The deposit question "
-             "needs a field experiment.*")
+             "very wide CI and is **not decision-grade**." + nr_line +
+             " The deposit question needs a field experiment.*")
     L.append("")
     L.append("### 8. Test plan")
     L.append(plan.to_markdown(index=False))
