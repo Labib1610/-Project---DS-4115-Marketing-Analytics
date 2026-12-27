@@ -1415,19 +1415,36 @@ def fig_pol_propensity_overlap(ps, T, matched: "pd.DataFrame") -> plt.Figure:
 
 
 def fig_pol_refutation(refutation: "pd.DataFrame") -> plt.Figure:
-    """pol_04: DoWhy estimate vs each refuter's new effect (the placebo should be about 0)."""
+    """pol_04: estimate, both placebos and the other refuters (placebos should be about 0)."""
     set_style()
+    nice = {"placebo_treatment_refuter": "DoWhy placebo\n(linear reg.)",
+            "manual_placebo_ipw": "Permutation placebo\n(IPW ATT)",
+            "random_common_cause": "Random\ncommon cause",
+            "data_subset_refuter": "Data subset"}
+    placebos = {"placebo_treatment_refuter", "manual_placebo_ipw"}
     d = refutation.copy()
     est = d.loc[d["refuter"] == "estimate", "new_effect"]
-    est_val = float(est.iloc[0]) if len(est) else d["new_effect"].dropna().iloc[0] if d["new_effect"].notna().any() else 0.0
-    d = d[d["refuter"] != "estimate"]
+    est_val = (float(est.iloc[0]) if len(est)
+               else (d["new_effect"].dropna().iloc[0] if d["new_effect"].notna().any() else 0.0))
+    d = d[d["refuter"] != "estimate"].reset_index(drop=True)
     fig, ax = plt.subplots(figsize=(9, 5))
-    ax.axhline(est_val * 100, color="#2a9d8f", ls="-", label="estimate")
+    ax.axhline(est_val * 100, color="#2a9d8f", ls="-", label=f"estimate ({est_val*100:.1f} pts)")
     ax.axhline(0, color="#999", ls=":")
-    ax.bar(d["refuter"], d["new_effect"] * 100, color="#8d99ae")
+    x = np.arange(len(d))
+    colors = ["#e9c46a" if r in placebos else "#8d99ae" for r in d["refuter"]]
+    ax.bar(x, d["new_effect"] * 100, color=colors)
+    if "lo" in d.columns and d["lo"].notna().any():
+        for i, row in d.iterrows():
+            if pd.notna(row.get("lo")):
+                ax.errorbar(i, row["new_effect"] * 100,
+                            yerr=[[(row["new_effect"] - row["lo"]) * 100],
+                                  [(row["hi"] - row["new_effect"]) * 100]],
+                            fmt="none", ecolor="#333", capsize=4)
+    ax.set_xticks(x)
+    ax.set_xticklabels([nice.get(r, r) for r in d["refuter"]], fontsize=8)
     ax.set_ylabel("Effect (percentage points)")
-    ax.set_title("Refutation: estimate vs refuters (placebo ≈ 0)")
-    ax.tick_params(axis="x", rotation=20, labelsize=8); ax.legend(fontsize=8)
+    ax.set_title("Refutation: estimate vs placebos and other refuters (placebos ≈ 0)")
+    ax.legend(fontsize=8)
     fig.tight_layout()
     return fig
 

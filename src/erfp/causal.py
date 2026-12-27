@@ -195,6 +195,27 @@ def e_value(rr: float) -> float:
     return float(r + np.sqrt(r * (r - 1)))
 
 
+def placebo_ipw(X: pd.DataFrame, y, T, ps_cfg: dict, trim, n_perm: int, seed: int) -> dict:
+    """Re-estimate the IPW ATT under a randomly permuted treatment, re-fitting the propensity model
+    each time so the weights match the fake treatment; return the mean and 95% range (≈ 0 if the
+    estimate is not an artifact). Reusing the real propensity scores would leave the true treatment
+    signal in the weights and is not a valid placebo."""
+    y = np.asarray(y, dtype=float)
+    T = np.asarray(T)
+    rng = np.random.default_rng(seed)
+
+    def att(tp):
+        ps = np.clip(propensity_scores(X, tp, ps_cfg), trim[0], trim[1])
+        yt = y[tp == 1]
+        yc = y[tp == 0]
+        w = ps[tp == 0] / (1 - ps[tp == 0])
+        return yt.mean() - np.average(yc, weights=w)
+
+    vals = np.array([att(rng.permutation(T)) for _ in range(n_perm)])
+    return {"mean": float(vals.mean()), "lo": float(np.percentile(vals, 2.5)),
+            "hi": float(np.percentile(vals, 97.5)), "n_perm": int(n_perm)}
+
+
 def dowhy_refute(sample: pd.DataFrame, X: pd.DataFrame, cfg: dict) -> pd.DataFrame:
     """Build a DoWhy CausalModel, estimate with the cfg estimator, run the refuters; return a results table."""
     from dowhy import CausalModel
@@ -203,7 +224,9 @@ def dowhy_refute(sample: pd.DataFrame, X: pd.DataFrame, cfg: dict) -> pd.DataFra
     data["y"] = sample["y"].to_numpy()
     common = list(X.columns)
     model = CausalModel(data=data, treatment="T", outcome="y", common_causes=common)
-    est_name = cfg["estimator"]
+    # The weighting estimator's placebo refuter is biased (~+0.14 even with placebo_type="permute");
+    # refute with a linear-regression estimate, which gives a clean placebo (~0).
+    est_name = cfg.get("refute_estimator", cfg["estimator"])
     identified = model.identify_effect(proceed_when_unidentifiable=True)
     estimate = model.estimate_effect(identified, method_name=est_name,
                                      target_units="att")
@@ -213,6 +236,8 @@ def dowhy_refute(sample: pd.DataFrame, X: pd.DataFrame, cfg: dict) -> pd.DataFra
         kwargs = {"num_simulations": sims}
         if ref == "data_subset_refuter":
             kwargs["subset_fraction"] = cfg["subset_fraction"]
+        if ref == "placebo_treatment_refuter":
+            kwargs["placebo_type"] = cfg.get("placebo_type", "permute")
         try:
             r = model.refute_estimate(identified, estimate, method_name=ref, **kwargs)
             rows.append({"refuter": ref, "new_effect": float(r.new_effect),

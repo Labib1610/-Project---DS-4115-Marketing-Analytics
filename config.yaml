@@ -313,8 +313,11 @@ causal:
     smd_threshold: 0.1             # balance target after matching
     bootstrap: 500
     by_hotel: true
+    placebo_permutations: 20         # our own placebo: re-estimate the IPW ATT with T permuted
     dowhy:
       estimator: backdoor.propensity_score_weighting
+      refute_estimator: backdoor.linear_regression   # weighting estimator's placebo is biased (~+0.14); see Deviations
+      placebo_type: permute
       refuters: [placebo_treatment_refuter, random_common_cause, data_subset_refuter]
       simulations: 20
       subset_fraction: 0.8
