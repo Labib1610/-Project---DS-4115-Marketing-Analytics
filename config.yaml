@@ -290,3 +290,75 @@ cancel_rate:
     horizon: 1
     weights: [0.0, 0.5, 1.0]        # 0 = no change, 1 = full shift to the forecast rate
     default_weight: 1.0             # decided in advance; all weights are reported
+
+causal:
+  sample:                          # applied to every causal analysis
+    exclude_duplicates: true       # duplicated rows would shrink CIs artificially
+  channel_study:
+    deposit_types: ["No Deposit"]  # keep the Non Refund artifact out
+    treatment: {column: market_segment, value: "Direct"}
+    control:   {column: market_segment, value: "Online TA"}
+    outcome: is_canceled
+    covariates_numeric: [lead_time, total_nights, weekend_share, adr, adults, children, babies,
+                         is_repeated_guest, previous_cancellations, previous_bookings_not_canceled]
+    log_transform: [lead_time, total_nights, adr]
+    covariates_categorical: [hotel, arrival_month, arrival_date_year, meal, reserved_room_type, customer_type]
+    # Left out on purpose: they can be caused by the channel (mediators) or recorded after booking.
+    excluded_on_purpose: [total_of_special_requests, required_car_parking_spaces, booking_changes,
+                          days_in_waiting_list, assigned_room_type, agent, company, country,
+                          distribution_channel, deposit_type]
+    propensity_model: {C: 1.0, max_iter: 3000}
+    caliper_sd: 0.2                # caliper on the logit of the propensity score, in SDs
+    trim: [0.01, 0.99]             # propensity clipping for weighting estimators
+    smd_threshold: 0.1             # balance target after matching
+    bootstrap: 500
+    by_hotel: true
+    dowhy:
+      estimator: backdoor.propensity_score_weighting
+      refuters: [placebo_treatment_refuter, random_common_cause, data_subset_refuter]
+      simulations: 20
+      subset_fraction: 0.8
+  deposit_check:
+    comparisons:
+      - {name: refundable_vs_none, treatment: "Refundable", control: "No Deposit"}
+      - {name: nonrefund_vs_none,  treatment: "Non Refund", control: "No Deposit"}
+    min_treated_for_decision: 1000   # below this an estimate is reported as "not decision-grade"
+  value:
+    resale_share: 0.30             # ASSUMED share of a cancelled booking's value recovered by resale
+    hotel: "Resort Hotel"          # money view for our resort
+
+experiments:
+  alpha: 0.05
+  power: 0.80
+  hotel: "Resort Hotel"
+  baseline_period: test            # baselines and volumes from the most recent (test) period
+  typical_resort_rooms: 100        # durations also shown for a typical 100-room resort (volume x 100/184)
+  simulations: 1000
+  adjustment_covariate: p_seasonal # risk score used for regression adjustment (from the forecast stage)
+  peeking: {looks: [1, 5, 10, 30], n_per_arm: 1500, simulations: 1000}
+  tests:
+    reconfirmation:
+      unit: booking
+      population: {risk_band: [medium, high]}
+      primary: is_canceled
+      guardrail: "complaints or opt-outs per 1,000 messages (track, no power target)"
+      relative_effects: [0.05, 0.10, 0.15]
+      design_effect: 0.10          # effect used for the main design and the simulated experiment
+    advance_request:
+      unit: booking
+      population: {risk_band: [high]}
+      primary: is_canceled
+      guardrail: "booking completion rate (non-inferiority margin 3 points, ASSUMED baseline 0.95)"
+      guardrail_baseline: 0.95
+      guardrail_margin: 0.03
+      relative_effects: [0.10, 0.20, 0.30]
+      design_effect: 0.20
+    direct_perk:
+      unit: website visitor
+      population: all
+      primary: direct booking conversion
+      guardrail: "average booking value (must not fall)"
+      baseline_conversion: 0.02      # ASSUMED (not in the data)
+      visitors_per_week: 2000        # ASSUMED for a 184-room resort; scaled for 100 rooms
+      relative_effects: [0.10, 0.20, 0.30]
+      design_effect: 0.20
