@@ -163,6 +163,29 @@ def test_pricing_rules(cfg):
     assert "No evidence" in rules.loc["off", "rule"]
 
 
+def test_pricing_rules_ci_branches(cfg):
+    """With spare capacity: inelastic CI end beyond break-even -> can pay; only elastic end -> uncertain;
+    neither -> do not cut."""
+    econ = cfg["pricing"]["economics"]
+    be = pd.DataFrame([{"discount": d, "cost_share": 0.25,
+                        "break_even": PR.break_even_elasticity(d, 0.25)} for d in econ["discounts"]])
+    seasons = {
+        "canpay": (-1.75, -2.0, -1.5),    # inelastic (hi) end -1.5 beyond break-even -> can pay
+        "uncertain": (-0.74, -1.70, 0.23),  # only elastic (lo) end crosses; CI includes 0 -> uncertain
+        "nocut": (-0.5, -0.9, -0.1),      # neither end crosses -> do not cut
+    }
+    slack = pd.DataFrame([{"hotel": "H", "season": s, "median_occupancy": 0.5, "p90_occupancy": 0.7,
+                           "share_weeks_at_cap": 0.0, "binds": False} for s in seasons])
+    estimates = pd.DataFrame([{"scope": f"H / {s}", "hotel": "H", "season": s, "elasticity": e,
+                               "se": 0.2, "lo": lo, "hi": hi, "n_cells": 50, "n_weeks": 20}
+                              for s, (e, lo, hi) in seasons.items()])
+    rules = PR.pricing_rules(slack, estimates, be, cfg).set_index("season")
+    assert rules.loc["canpay", "rule"].startswith("A discount up to")
+    assert rules.loc["uncertain", "rule"].startswith("Uncertain")
+    assert "includes 0" in rules.loc["uncertain", "reason"]
+    assert rules.loc["nocut", "rule"].startswith("Do not cut price")
+
+
 # ---------------------------------------------------------------------------
 # 9. price_cancel_effect recovers a known coefficient
 # ---------------------------------------------------------------------------

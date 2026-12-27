@@ -333,6 +333,8 @@ def pricing_rules(slack: pd.DataFrame, estimates: pd.DataFrame, break_even: pd.D
         e = float(est["elasticity"].iloc[0]) if len(est) else np.nan
         lo = float(est["lo"].iloc[0]) if len(est) else np.nan
         hi = float(est["hi"].iloc[0]) if len(est) else np.nan
+        ci_note = (" (its CI includes 0)" if (not np.isnan(lo) and not np.isnan(hi)
+                                              and lo < 0 < hi) else "")
         if sl["binds"]:
             rule = "Hold price: no spare rooms; never discount"
             reason = (f"median weekly occupancy {sl['median_occupancy']:.0%} is at or above the "
@@ -341,16 +343,25 @@ def pricing_rules(slack: pd.DataFrame, estimates: pd.DataFrame, break_even: pd.D
             rule = "No evidence a discount fills rooms; use packages; test with an A/B test first"
             reason = "the within-week elasticity is not identified (>= 0 or not estimable)"
         else:
-            payers = [d for d in econ["discounts"] if lo <= be[d]]
-            if payers:
-                x = max(payers)
+            # Conservative: only claim a discount pays if even the least-responsive (inelastic, CI
+            # upper) end clears break-even. If only the elastic (CI lower) end clears it, it is
+            # merely possible, not established.
+            hi_payers = [d for d in econ["discounts"] if hi <= be[d]]
+            lo_payers = [d for d in econ["discounts"] if lo <= be[d]]
+            if hi_payers:
+                x = max(hi_payers)
                 rule = f"A discount up to {x:.0%} can pay; test it first"
-                reason = (f"the CI lower bound ({lo:.2f}) is beyond the break-even elasticity "
-                          f"({be[x]:.2f}) for a {x:.0%} cut")
+                reason = (f"even the least-responsive end of the CI ({hi:.2f}) is beyond the "
+                          f"break-even elasticity ({be[x]:.2f}) for a {x:.0%} cut")
+            elif lo_payers:
+                rule = ("Uncertain: keep the price and sell packages by default; A/B test a small "
+                        "(10%) off-season discount against a package before any wider discount")
+                reason = (f"only the elastic end of the CI ({lo:.2f}) is beyond break-even "
+                          f"({be[max(lo_payers)]:.2f}); the estimate{ci_note} is too uncertain to act on")
             else:
                 rule = "Do not cut price; sell value-add packages instead"
                 reason = (f"even the elastic end of the CI ({lo:.2f}) is short of the break-even "
-                          f"elasticity (about {be[econ['discounts'][0]]:.2f})")
+                          f"elasticity (about {be[econ['discounts'][0]]:.2f}){ci_note}")
         rows.append({"hotel": h, "season": s, "elasticity": e, "lo": lo, "hi": hi,
                      "binds": bool(sl["binds"]), "rule": rule, "reason": reason})
     return pd.DataFrame(rows)
