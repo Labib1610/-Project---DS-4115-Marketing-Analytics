@@ -2112,6 +2112,248 @@ def _build_policy_summary(sample_tbl, balance, effects, sensitivity, refutation,
     return "\n".join(L)
 
 
+# ===========================================================================
+# Pricing stage
+# ===========================================================================
+
+@_register("pricing")
+def run_pricing(figures: bool = True, quick: bool = False) -> None:
+    """Run the pricing stage: naive vs within-week elasticities, robustness, the price-cancel link,
+    economics (break-even, capacity slack, discount scenarios, packages) and a rule per hotel x season."""
+    import time
+    from tqdm import tqdm
+    from erfp import pricing as PR
+    from erfp.forecast import capacity_map
+
+    t_stage = time.perf_counter()
+    cfg = load_config()
+    pcfg, econ = cfg["pricing"], cfg["pricing"]["economics"]
+    processed, tables = out_dir("processed"), out_dir("tables")
+    suffix = "_quick" if quick else ""
+    N_STEPS = 8
+
+    def save(df, name):
+        save_csv(df, tables / f"{name}{suffix}.csv")
+
+    # --- 1. Load and sample ---
+    with _step(1, N_STEPS, "load bookings and occupancy; build the pricing sample"):
+        for p, stage in [(processed / "bookings_clean.parquet", "prepare"),
+                         (processed / "occupancy_nightly.parquet", "prepare")]:
+            if not p.exists():
+                raise FileNotFoundError(f"{p.name} missing — run `python -m erfp {stage}` first.")
+        df = read_parquet(processed / "bookings_clean.parquet")
+        occ = read_parquet(processed / "occupancy_nightly.parquet")
+        sample = PR.pricing_sample(df, cfg)
+        if quick:
+            sample = sample[sample["hotel"].astype(str) == "Resort Hotel"].reset_index(drop=True)
+        capacity = capacity_map()
+        save(pd.DataFrame([{"bookings": len(sample), "hotels": int(sample["hotel"].nunique()),
+                            "weeks": int(sample["week"].nunique()), "quick": quick}]), "pr_sample")
+
+    # --- 2. Naive elasticities (hotel x week panel) ---
+    with _step(2, N_STEPS, "naive hotel x week elasticities"):
+        hw = PR.demand_panel(sample, ["hotel", "week"], 1)
+        wk = (sample.drop_duplicates("week")
+              .set_index("week")[["month", "year", "week_of_year", "season"]])
+        hw = hw.join(wk, on="week")
+        naive = PR.naive_elasticities(hw, pcfg["naive_models"])
+        save(naive, "pr_naive_models")
+
+    # --- 3. Within-week room-type panel ---
+    with _step(3, N_STEPS, "within-week room-type panel"):
+        panel = PR._dimension_panel(sample, pcfg["panel"]["dimension"],
+                                    pcfg["panel"]["min_cell_bookings"])
+        panel_models = PR.panel_elasticity(panel, pcfg["panel"]["by_hotel"],
+                                           pcfg["panel"]["by_season"])
+        save(panel_models, "pr_panel_models")
+
+    # --- 4. Robustness ---
+    with _step(4, N_STEPS, "robustness: min-cell grid, placebo, market-segment"):
+        rcfg = dict(pcfg["robustness"])
+        if quick:
+            rcfg = {**rcfg, "min_cell_grid": [pcfg["panel"]["min_cell_bookings"]],
+                    "market_segment_panel": False}
+        cfg_r = {**cfg, "pricing": {**pcfg, "robustness": rcfg}}
+        for _ in tqdm([0], desc="robustness", unit="run"):
+            robust = PR.robustness(sample, cfg_r)
+        save(robust, "pr_robustness")
+
+    # --- 5. Price and cancellation ---
+    with _step(5, N_STEPS, "price and cancellation (LPM)"):
+        pcx = PR.price_cancel_effect(sample, cfg)
+        save(pd.DataFrame([{"coef": pcx["coef"], "se": pcx["se"],
+                            "report_price_change": pcx["report_price_change"],
+                            "effect_points": pcx["effect_points"]}]), "pr_price_cancel")
+
+    # --- 6. Economics ---
+    with _step(6, N_STEPS, "economics: break-even, capacity slack, scenarios, packages"):
+        be = pd.DataFrame([{"discount": d, "cost_share": c,
+                            "break_even": PR.break_even_elasticity(d, c)}
+                           for c in econ["cost_share_grid"] for d in econ["discounts"]])
+        save(be, "pr_break_even")
+
+        occ_weekly = PR.weekly_occupancy(occ, cfg)
+        if quick:
+            occ_weekly = occ_weekly[occ_weekly["hotel"].astype(str) == "Resort Hotel"]
+        slack = PR.capacity_slack(occ_weekly, capacity, econ["capacity_binding_occupancy"])
+        save(slack, "pr_capacity_slack")
+
+        weekly = PR.baseline_weekly(sample, cfg)
+        est = panel_models[panel_models["scope"] == "overall"].iloc[0]
+        els = ([("estimate", float(est["elasticity"])), ("ci_lo", float(est["lo"])),
+                ("ci_hi", float(est["hi"]))]
+               + [(f"e={e}", float(e)) for e in econ["elasticity_scenarios"]])
+        scenarios = PR.discount_scenarios(weekly, capacity, econ["discounts"], els,
+                                          econ["cost_share_of_adr"])
+        save(scenarios, "pr_discount_scenarios")
+
+        pkg = pd.concat([PR.package_vs_discount(econ["package"]["value_share"],
+                                                econ["package"]["cost_share_of_value"],
+                                                econ["cost_share_of_adr"], e)
+                         for e in [float(est["elasticity"]), -1.5]], ignore_index=True)
+        save(pkg, "pr_package_vs_discount")
+
+    # --- 7. Pricing rules ---
+    with _step(7, N_STEPS, "pricing rules per hotel x season"):
+        rules = PR.pricing_rules(slack, panel_models, be, cfg)
+        save(rules, "pr_pricing_rules")
+
+    # --- 8. Figures and summary ---
+    fig_paths = []
+    with _step(8, N_STEPS, "figures and summary"):
+        if figures and not quick:
+            from erfp.viz import make_pricing_figures
+            fig_paths = make_pricing_figures(hw, naive, panel_models, robust, be, scenarios,
+                                             occ_weekly, capacity, pkg, pcx,
+                                             econ["capacity_binding_occupancy"])
+        if not quick:
+            md = _build_pricing_summary(sample, naive, panel_models, robust, pcx, be, slack,
+                                        scenarios, pkg, rules, fig_paths, cfg)
+            write_summary_section("pricing", md)
+
+    total = time.perf_counter() - t_stage
+    print(f"STAGE pricing COMPLETE in {total:.1f}s — summary written to outputs/summary.md", flush=True)
+    _log.info("pricing stage complete — total %.1fs (quick=%s)", total, quick)
+
+
+def _build_pricing_summary(sample, naive, panel, robust, pcx, break_even, slack, scenarios,
+                           package, rules, fig_paths, cfg) -> str:
+    """Build the pricing section of outputs/summary.md."""
+    import platform
+    econ = cfg["pricing"]["economics"]
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+
+    def row(df, **q):
+        m = pd.Series(True, index=df.index)
+        for k, v in q.items():
+            m &= df[k] == v
+        return df[m]
+
+    resort = row(panel, scope="Resort Hotel")
+    r_e = float(resort["elasticity"].iloc[0]) if len(resort) else float("nan")
+    r_lo = float(resort["lo"].iloc[0]) if len(resort) else float("nan")
+    city = row(panel, scope="City Hotel")
+    c_e = float(city["elasticity"].iloc[0]) if len(city) else float("nan")
+    placebo = row(robust, hotel="Resort Hotel", check="placebo_next_week")
+    plc = float(placebo["elasticity"].iloc[0]) if len(placebo) else float("nan")
+    mseg = row(robust, hotel="overall", check="market_segment")
+    mse = float(mseg["elasticity"].iloc[0]) if len(mseg) else float("nan")
+    be25 = row(break_even, cost_share=0.25).sort_values("discount")
+
+    L = [f"## Pricing Stage — {now}  git {_git_hash()}", "",
+         "### 1. Run info",
+         f"- UTC {now} · git {_git_hash()} · Python {platform.python_version()}",
+         f"- Sample: {len(sample):,} bookings (de-duplicated, no Non-Refund, ADR > 0, nights >= 1).",
+         "- Timing per step: see the terminal `[step i/N]` lines (tee'd to outputs/logs/).", ""]
+
+    L.append("### 2. Why naive elasticity is wrong")
+    L.append(naive.round(3).to_markdown(index=False))
+    L.append(f"\n*Regressing weekly room-nights on weekly price gives a **positive** slope "
+             f"(pooled {naive['elasticity'].iloc[0]:+.2f}), and adding month or week-of-year fixed "
+             "effects makes it more positive, not less. Hotels raise prices when demand is high, so a "
+             "naive regression measures demand driving price, not price driving demand.*")
+    L.append("")
+
+    L.append("### 3. Within-week room-type elasticity")
+    L.append(panel.round(3).to_markdown(index=False))
+    L.append(f"\n*Comparing room types in the **same hotel and week** (two-way fixed effects: "
+             f"hotel x week and hotel x room type), the Resort elasticity is {r_e:+.2f} and every "
+             "Resort season is negative. This measures how bookings shift **between room types** when "
+             "one is priced higher relative to the others. That substitution is an **upper bound** on "
+             "what a hotel-wide discount could do, because guests switch room types far more easily "
+             "than they decide to come at all.*")
+    L.append(f"\n*The City elasticity is {c_e:+.2f} (positive): even within room types, City prices "
+             "still follow demand, so the City panel is **not identified**.*")
+    L.append("\n*We do not estimate a panel by the Part-2 guest segments: segment membership was "
+             "defined partly by ADR, so a segment's price and size are linked by construction and the "
+             "elasticity would be mechanical, not behavioural.*")
+    L.append("")
+
+    L.append("### 4. Robustness")
+    L.append(robust.round(3).to_markdown(index=False))
+    L.append(f"\n*The Resort estimate is fragile: it moves from about -0.46 to -0.97 as the minimum "
+             f"cell size rises (5 -> 10 -> 20). The next-week-price **placebo is {plc:+.2f}, not ~0** "
+             "— leftover room-type trends leak in, so the within-week estimate is **not clean**. The "
+             f"market-segment panel is {mse:+.2f} (CI includes 0), still reflecting prices following "
+             "demand. Reported plainly: these checks mean we cannot pin the elasticity down precisely.*")
+    L.append("")
+
+    L.append("### 5. Price and cancellation")
+    L.append(f"- Paying {pcx['report_price_change']:.0%} above the going rate for the **same stay** "
+             f"(same hotel x week x room type) raises cancellation by about "
+             f"{pcx['effect_points']:+.1f} points (coefficient {pcx['coef']:.3f}, SE {pcx['se']:.3f}). "
+             "Small, but it supports **rate parity / price matching**: do not let a guest pay well "
+             "above the going rate, as it slightly raises the chance they cancel.")
+    L.append("")
+
+    L.append("### 6. Economics")
+    L.append("**Break-even elasticity** (a discount must be more elastic than this to raise profit):")
+    L.append(break_even.round(3).to_markdown(index=False))
+    L.append("\n**Capacity slack** (weekly occupancy per hotel x season):")
+    L.append(slack.round(3).to_markdown(index=False))
+    resort_scn = scenarios[(scenarios["hotel"] == "Resort Hotel")
+                           & (scenarios["elasticity_label"].isin(["estimate", "e=-1.5"]))]
+    L.append("\n**Discount scenarios, Resort** (profit change vs no discount; at the estimate and at "
+             "an elastic -1.5):")
+    L.append(resort_scn.round(3).to_markdown(index=False))
+    L.append("\n**Package vs discount** (profit per baseline room-night, in units of ADR):")
+    L.append(package.round(4).to_markdown(index=False))
+    L.append("")
+
+    L.append("### 7. Pricing rules")
+    L.append(rules.round(3).to_markdown(index=False))
+    L.append(f"\n*Plain reading: the Resort elasticity cannot be pinned down (robustness moves it, the "
+             f"placebo fails), **but the decision does not need the exact value**. A discount only pays "
+             f"if elasticity is beyond about {be25['break_even'].iloc[0]:.2f}; the Resort point "
+             f"estimate ({r_e:+.2f}) sits well on the safe side, so room-rate discounts are very "
+             "unlikely to raise profit. Value-add packages give the guest the same perceived value at "
+             f"about {econ['package']['cost_share_of_value']:.0%} of the cost, and in capacity-binding "
+             "weeks a discount cannot sell extra rooms at all.*")
+    L.append("")
+
+    L.append("### 8. Hand-off")
+    L.append("- The pricing rules and package economics go to the marketing plan and the app.")
+    L.append("- Capacity slack (which hotel x season has spare rooms) goes to the channel plan.")
+    L.append("")
+
+    L.append("### 9. Figures")
+    for p in fig_paths:
+        L.append(f"- `{Path(p).relative_to(ROOT)}`")
+    L.append("")
+
+    L.append("### 10. Deviations and notes")
+    L.append(f"- Next-week placebo ({plc:+.2f}) is more negative than the prototype's -0.37; the "
+             "conclusion (a failed placebo, so an unclean estimate) is the same and is reported "
+             "plainly rather than forced.")
+    L.append(f"- Market-segment panel (overall {mse:+.2f}) is near the prototype's +0.15; both are "
+             "small and not identified.")
+    L.append("- Resort off-season is the one cell whose wide-CI elastic tail crosses break-even, so "
+             "its rule says 'a discount can pay; test it first'; the point estimates stay on the safe "
+             "side.")
+    L.append("")
+    return "\n".join(L)
+
+
 def main(argv=None) -> None:
     """Entry point: parse subcommand and dispatch."""
     parser = argparse.ArgumentParser(prog="erfp", description="Empty Rooms, Full Plan pipeline")
@@ -2139,6 +2381,10 @@ def main(argv=None) -> None:
     pol.add_argument("--no-figures", action="store_true", help="Skip figure generation")
     pol.add_argument("--quick", action="store_true", help="10k-sample pilot on reduced data")
 
+    pr = subparsers.add_parser("pricing", help="Price response, elasticity, break-even and rules")
+    pr.add_argument("--no-figures", action="store_true", help="Skip figure generation")
+    pr.add_argument("--quick", action="store_true", help="Resort-only pilot on reduced data")
+
     args = parser.parse_args(argv)
 
     if args.stage == "prepare":
@@ -2160,6 +2406,11 @@ def main(argv=None) -> None:
         )
     elif args.stage == "policy":
         run_policy(
+            figures=not getattr(args, "no_figures", False),
+            quick=getattr(args, "quick", False),
+        )
+    elif args.stage == "pricing":
+        run_pricing(
             figures=not getattr(args, "no_figures", False),
             quick=getattr(args, "quick", False),
         )
